@@ -1,8 +1,31 @@
-# Lenovo 10e Chromebook Gen 2 (`mrbland`) — ChromeOS R158 适配方案
+# Lenovo 10e Chromebook Gen 2 (`mrbland`) — ChromeOS 最新版自动适配方案
 
-本项目为 **Lenovo 10e Chromebook Gen 2 工程机（板级代号 `mrbland`）** 提供升级至最新 **ChromeOS R158（`16868.24.0`，Linux `6.6.147`）** 的完整内核构建工具、设备树（DTB/DTS）、RootFS 安全补丁以及无损双槽位安装指南。
+[![Latest Release](https://img.shields.io/github/v/release/xgone/mrbland-chromeos-r158?label=Latest%20Release)](https://github.com/xgone/mrbland-chromeos-r158/releases/latest)
+[![Build Status](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml/badge.svg)](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml)
+
+本项目为 **Lenovo 10e Chromebook Gen 2 工程机（板级代号 `mrbland`）** 提供**持续跟进 Google 官方最新 ChromeOS（R158 及后续 R159、R160+ 等新版本）** 的全自动适配方案，包含：
+- **GitHub Actions 自动追踪与发布**：每周自动检测 Google 官方 `strongbad` 最新 Stable 恢复镜像，自动完成 DTB 动态修补、vboot2 签名、RootFS 补丁、防 OTA 锁预置并发布开箱即用的完整镜像；
+- **零隐私、全补丁、免折腾**：直接下载 Release 镜像写盘即可 `Ctrl + U` 启动，并内置一键无损刷入内部 eMMC A 槽位、一键装 Linux 虚拟机 DLC、一键修 PIN 码同步工具；
+- **完整可复现源码**：提供纯 Python 构建脚本与明文补丁，方便自行构建或二次定制。
 
 > **免责声明**：刷写系统分区与内核具有一定风险，请务必提前备份个人数据，并严格遵循文中的安全步骤（特别是**保留原版 B 槽位**与**禁用固件更新**）。本项目与 Google、Lenovo 无关，仅供技术交流与老设备维护使用。
+
+---
+
+## 📦 构建包下载位置（持续更新）
+
+- **最新稳定版一键下载（推荐）**：https://github.com/xgone/mrbland-chromeos-r158/releases/latest
+- **全部历史版本与 Beta 通道**：https://github.com/xgone/mrbland-chromeos-r158/releases
+- **自动构建流水线记录**：https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml
+
+每个 Release 版本均包含以下文件（附带 `SHA256SUMS.txt` 校验清单）：
+
+| Release 附件 | 说明 | 适用人群 |
+| :--- | :--- | :--- |
+| `mrbland_chromeos_Rxxx_usb.img.xz` | **开箱即用完整镜像**（已集成自定义内核、RootFS 全补丁、2 GB `STATE` 防 OTA 锁及 `/usr/share/mrbland/` 工具集） | **绝大多数用户（推荐）**：解压后直接写 U 盘启动或一键刷入 eMMC |
+| `mrbland_chromeos_Rxxx_kern_noverity.img` | 独立签名内核（已注入 `mrbland` DTB 并关闭 `dm-verity`） | 仅需单独替换内核分区的进阶用户 |
+| `mrbland_chromeos_Rxxx.dtb` / `.dts` | 编译好的设备树二进制与可读源码 | 开发者参考与移植 |
+| `SHA256SUMS.txt` | 所有发布产物的 SHA256 校验值 | 下载完整性核验 |
 
 ---
 
@@ -17,7 +40,7 @@
 | 内存 / 存储 | 8 GB RAM / 64 GB eMMC |
 | 屏幕面板 | AUO `B101UAN08.3`（10.1 英寸） |
 | 触控芯片 | Goodix `GT7375P`（I2C 地址 `0x5d`，支持 USI 1.0 手写笔） |
-| 目标系统 | ChromeOS **R158** (`strongbad-release/R158-16868.24.0`, Linux `6.6.147-aarch64`) |
+| 支持系统版本 | **持续跟进官方 `strongbad` 最新版**（首发实机验证基线：ChromeOS **R158** `16868.24.0` / Linux `6.6.147-aarch64`） |
 
 ### 实机验证清单
 - [x] 显示输出（AUO `B101UAN08.3` 面板正常点亮与背光调节）
@@ -228,8 +251,10 @@ vmc create --vm-type BAGUETTE --source baguette_rootfs_arm64.img.zstd --size 10G
 sh /usr/share/mrbland/fix_pin_sync.sh
 ```
 
-### Q3. 为什么不能直接在线系统更新（OTA）？
-Google 官方 OTA 下发的是未包含 `mrbland` 设备树的标准 `strongbad` 内核，并会恢复 `dm-verity` 与 `chromeos-firmwareupdate`。如需升级到更新版本，请下载新版 `strongbad` 官方恢复包，重新运行 `scripts/build_mrbland_kernel.py` 生成新内核后再手动更新。
+### Q3. 为什么不能直接在线系统更新（OTA）？以后怎么升级到新版 ChromeOS？
+Google 官方 OTA 下发的是未包含 `mrbland` 设备树的标准 `strongbad` 内核，并会恢复 `dm-verity` 与 `chromeos-firmwareupdate`，直接升级会导致黑屏甚至固件风险。
+
+**后续升级非常方便**：本项目已通过 GitHub Actions 持续跟踪 Google 官方 `strongbad` 最新版本，每次 Google 发布新版后都会自动在 **[Releases](https://github.com/xgone/mrbland-chromeos-r158/releases/latest)** 生成对应版本的开箱即用镜像（`mrbland_chromeos_Rxxx_usb.img.xz`）。只需下载新版镜像写入 U 盘试跑确认正常，再执行 `sh /usr/share/mrbland/install_from_running_usb.sh` 即可安全升级到最新 ChromeOS（个人数据与已安装的软件均保存在 `STATE` 分区中，升级内核与 `ROOT-A` 不会清空数据）。
 
 ---
 
