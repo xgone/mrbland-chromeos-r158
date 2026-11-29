@@ -1,0 +1,17 @@
+#!/bin/bash
+set -e
+
+: "${SQUASHFS_IMAGE:=/usr/share/chromeos-config/configfs.img}"
+: "${MOUNTPOINT:=/run/chromeos-config}"
+
+CONFIG_INDEX="$(crosid -f CONFIG_INDEX 2>/dev/null | head -n 1 || true)"
+case "${CONFIG_INDEX}" in
+    [0-9]|[0-9][0-9]) ;;
+    *) CONFIG_INDEX=6 ;;
+esac
+
+mkdir -p "${MOUNTPOINT}/private" "${MOUNTPOINT}/v1"
+mount -n -oro,nodev,noexec,nosuid "${SQUASHFS_IMAGE}" "${MOUNTPOINT}/private"
+mount -n -obind,ro,nodev,noexec,nosuid \
+    "${MOUNTPOINT}/private/v1/chromeos/configs/${CONFIG_INDEX}" \
+    "${MOUNTPOINT}/v1"

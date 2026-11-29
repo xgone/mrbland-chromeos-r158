@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "MRBLAND SAFETY: chromeos-firmwareupdate disabled to protect mrbland BIOS/EC." >&2
+exit 0

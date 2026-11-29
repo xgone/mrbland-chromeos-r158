@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 官方大体积恢复镜像与完整磁盘镜像（请勿提交到 Git，如需分发请上传至 GitHub Releases）
+*.zip
+*.bin
+*.img.xz
+*.img.zstd
+*.img.gz
+*recovery*.img
+*usb*.img
+build/
+work/
+out/
+baguette_chunks/
+
+# 自动下载的公开 devkeys 缓存目录（构建脚本会自动拉取）
+devkeys/
+
+# 系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+*.log
+*.bak
