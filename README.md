@@ -47,10 +47,17 @@
 
 ---
 
-## 3. 仓库目录结构
+## 3. 仓库目录结构与自动构建流水线
+
+本项目已配置 **GitHub Actions 自动构建与发布流水线**（`.github/workflows/build-release.yml`）：
+- 每周一与周四自动检查 Google 官方 `strongbad` 最新 `STABLE` 恢复镜像（`recovery2.json`）；
+- 一旦 Google 发布新版本（如 R158 更新、R159、R160...），流水线会自动下载官方镜像、动态生成并验签 `mrbland` 内核/DTB、打入全部实机修复补丁、预置防 OTA 锁与 `/usr/share/mrbland/` 一键工具集，并自动发布到本仓库的 **Releases** 页面；
+- 也支持在 GitHub Actions 页面手动触发（可选 `STABLE` 或 `BETA` 通道）。
 
 ```text
 mrbland-chromeos-r158/
+├── .github/workflows/
+│   └── build-release.yml                  # 自动跟踪 Google strongbad 新版本并打包发布 Release
 ├── README.md                              # 本说明文档
 ├── LICENSE                                # MIT 开源协议
 ├── requirements.txt                       # Python 构建依赖 (fdt, lz4, cryptography)
@@ -62,14 +69,19 @@ mrbland-chromeos-r158/
 │   ├── cros_config_setup                  # 设备配置安全回退脚本
 │   ├── chromeos-firmwareupdate            # 固件更新禁用保护脚本
 │   └── lsb-release-ota-lock               # 防 OTA 锁配置模板
-└── scripts/                               # 构建与安装脚本
+└── scripts/                               # 构建、打包与平板内置一键修复脚本
     ├── build_mrbland_kernel.py            # 从官方 strongbad 恢复包一键构建内核与 DTB
-    ├── patch_rootfs.sh                    # 对目标 ROOT 分区应用安全补丁
-    ├── install_to_emmc_slot_a.sh          # 将 R158 安全刷入内部 eMMC A 槽位（保留 B 槽位原系统）
+    ├── build_release_image.sh             # Linux 全自动打包开箱即用 USB 完整镜像（CI 使用）
+    ├── patch_rootfs.sh                    # 对目标 ROOT 分区应用安全补丁（保留 SELinux 属性）
+    ├── install_from_running_usb.sh        # 从运行中的发布版 U 盘一键无损安装到内部 eMMC A 槽位
+    ├── install_to_emmc_slot_a.sh          # 将内核 + ROOT-A 安全刷入内部 eMMC A 槽位（保留 B 槽位）
+    ├── install_linux_dlc.sh               # 一键临时解锁安装 Linux 虚拟机 DLC 并自动恢复防 OTA 锁
+    ├── fix_pin_sync.sh                    # 一键修复跨版本/U 盘试启动后的 PIN 码“内部错误”
+    ├── expand_usb_state.sh                # 一键将 U 盘 STATE 分区扩容至整盘容量
     └── download_baguette.py               # 可选：多线程高速下载 Linux (Baguette) 官方镜像
 ```
 
-> **说明**：为遵循 GitHub 单文件体积限制与版权规范，本仓库不包含数 GB 大小的 Google 官方完整恢复镜像 `.bin/.zip`，请按下方步骤自行从 Google 官方渠道下载对应版本的 `strongbad` 恢复包。
+> **最快上手方式**：直接前往本仓库右侧 **[Releases](https://github.com/xgone/mrbland-chromeos-r158/releases)** 下载最新打包好的 `mrbland_chromeos_Rxxx_usb.img.xz`，解压写盘即可 `Ctrl + U` 开机，无需手动拆包打补丁！
 
 ---
 
@@ -120,9 +132,15 @@ python scripts/build_mrbland_kernel.py \
    - `dev_boot_signed_only=0` 允许加载使用公开 `devkeys` 签名的自定义内核；
    - `dev_boot_usb=1` 允许通过外接 U 盘 / USB SSD 先行试启动。
 
-### 第二步：（强烈推荐）先用外接 U 盘 / USB SSD 试跑验证
-建议先把官方恢复 `.bin` 写入一块高速 U 盘或 USB SSD，然后替换其中的内核并打补丁，验证硬件全部正常后再刷入内部 eMMC：
+### 第二步：（强烈推荐）使用 Releases 开箱即用完整镜像从 U 盘启动测试
 
+**方式 A（推荐，直接用 GitHub Releases 成品镜像）**：
+1. 在本仓库 [Releases](https://github.com/xgone/mrbland-chromeos-r158/releases) 下载最新 `mrbland_chromeos_Rxxx_usb.img.xz` 并解压为 `.img`；
+2. 使用 Rufus / BalenaEtcher 写入一块高速 U 盘或 USB SSD（>= 8 GB）；
+3. 插到平板上重启，在开发者启动界面按 **`Ctrl + U`** 即可直接进入全新 ChromeOS（已内置全部补丁、防 OTA 锁、2 GB `STATE` 分区与 `/usr/share/mrbland/` 工具集）；
+4. 测试屏幕、触控、声音、Wi-Fi、蓝牙全部正常后，直接执行**第三步**即可一键无损刷入内部 eMMC。
+
+**方式 B（手动用官方恢复包自制 U 盘）**：
 1. 将解压后的官方 `strongbad` `.bin` 镜像写入外接 U 盘 / SSD（可使用 Rufus、BalenaEtcher 或 `dd`）。
 2. 将外接盘插到平板或 Linux 电脑上（假设设备为 `/dev/sda`）：
    - 将 `prebuilt/mrbland_r158_kern_noverity.img` 写入 `KERN-A`（`/dev/sda2`）与 `KERN-B`（`/dev/sda4`）：
@@ -145,17 +163,18 @@ python scripts/build_mrbland_kernel.py \
      printf 'CHROMEOS_RELEASE_VERSION=99999.9.9\n' | sudo tee /mnt/usb_state/etc/lsb-release
      sudo umount /mnt/usb_state
      ```
-3. 重启平板，在开发者启动界面按 **`Ctrl + U`** 从外接 USB 启动，检查屏幕、触控、声音、Wi-Fi、蓝牙是否一切正常。
+3. 重启平板，在开发者启动界面按 **`Ctrl + U`** 从外接 USB 启动。
 
 ### 第三步：无损刷入内部 eMMC A 槽位（完整保留 B 槽位原版 R105）
 
-> **前提确认**：如果平板当前原版 R105 运行在 **A 槽位**，建议先从外接 USB 启动 R158（或确保原版系统位于 B 槽位 `/dev/mmcblk*p4` + `p5`）。
+> **前提确认**：确保原版系统位于内部 eMMC 的 B 槽位（`/dev/mmcblk*p4` + `p5`）。
 
-1. 从已验证可用的 USB R158 系统启动，进入 VT2 终端或 SSH（`root` 身份）。
-2. 确认外接 USB 的 `ROOT-A` 设备（例如 `/dev/sda3`），执行本仓库自带的安全安装脚本：
+1. 从已验证可用的 USB R158 系统启动，按 `Ctrl + Alt + → (F2)` 进入 VT2 终端（`root` 身份）。
+2. 直接运行内置的一键安装脚本（无需手动指定路径）：
    ```sh
-   sh scripts/install_to_emmc_slot_a.sh prebuilt/mrbland_r158_kern_noverity.img /dev/sda3
+   sh /usr/share/mrbland/install_from_running_usb.sh
    ```
+   （如使用自制 U 盘，也可手动运行 `sh scripts/install_to_emmc_slot_a.sh prebuilt/mrbland_r158_kern_noverity.img /dev/sda3`。）
    脚本会自动完成以下保护与写入动作：
    - 校验设备 HWID 为 `MRBLAND*`；
    - 自动识别内部 eMMC，禁止覆盖当前正在运行的根分区；
@@ -183,21 +202,10 @@ reboot
 有两个常见原因，按顺序处理即可解决：
 
 **1）防 OTA 锁导致无法下载 `termina-dlc` / `termina-tools-dlc`**
-由于设置了 `CHROMEOS_RELEASE_VERSION=99999.9.9`，`dlcservice` 向 Google 请求不到对应版本的 DLC。只需在平板 `root` 终端中短暂移走锁文件、安装完两个 DLC 后立即恢复即可：
+由于设置了 `CHROMEOS_RELEASE_VERSION=99999.9.9`，`dlcservice` 向 Google 请求不到对应版本的 DLC。可直接运行镜像内置的一键脚本（使用 `trap` 保证无论中断还是完成都会自动恢复防 OTA 锁）：
 
 ```sh
-# 临时解除版本号伪装
-mv /mnt/stateful_partition/etc/lsb-release /mnt/stateful_partition/etc/lsb-release.lockbak
-initctl restart update-engine
-sleep 2
-
-# 安装 Linux 虚拟机所需的两个官方 DLC
-dlcservice_util --install --id=termina-dlc
-dlcservice_util --install --id=termina-tools-dlc
-
-# 务必立即恢复防 OTA 锁！
-mv /mnt/stateful_partition/etc/lsb-release.lockbak /mnt/stateful_partition/etc/lsb-release
-initctl restart update-engine
+sh /usr/share/mrbland/install_linux_dlc.sh
 ```
 
 **2）弱网环境下 Baguette Debian 镜像（~297 MB）下载超时失败**
@@ -215,12 +223,10 @@ vmc create --vm-type BAGUETTE --source baguette_rootfs_arm64.img.zstd --size 10G
 > [!WARNING]
 > 执行前请务必确认你当前的账号是通过 **Google 账号密码（`password.gaia`）** 登录的，而非仅靠本地 PIN 加密。
 
-在平板 `root` 终端中备份移除旧缓存并重启后即可恢复正常：
+在平板 `root` 终端中运行镜像内置的一键修复脚本，完成后重新登录或重启即可恢复正常：
 ```sh
-mv /home/.shadow/low_entropy_creds /home/.shadow/low_entropy_creds.bak
-reboot
+sh /usr/share/mrbland/fix_pin_sync.sh
 ```
-重启重新登录后，`cryptohomed` 会自动重建与 Cr50 同步的 PinWeaver 缓存，之后即可正常设置 PIN 码。
 
 ### Q3. 为什么不能直接在线系统更新（OTA）？
 Google 官方 OTA 下发的是未包含 `mrbland` 设备树的标准 `strongbad` 内核，并会恢复 `dm-verity` 与 `chromeos-firmwareupdate`。如需升级到更新版本，请下载新版 `strongbad` 官方恢复包，重新运行 `scripts/build_mrbland_kernel.py` 生成新内核后再手动更新。

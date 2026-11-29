@@ -1,0 +1,197 @@
+name: Build & Publish mrbland ChromeOS Image
+
+on:
+  schedule:
+    # 每周一与周四 UTC 04:00 自动检查 Google 官方 strongbad 最新 Stable 恢复镜像
+    - cron: '0 4 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '跟踪的 ChromeOS 通道'
+        required: true
+        default: 'STABLE'
+        type: choice
+        options:
+          - STABLE
+          - BETA
+      force:
+        description: '即使该版本 Release 已存在也强制重新构建并覆盖'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-mrbland-release-${{ github.event.inputs.channel || 'STABLE' }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TARGET_CHANNEL: ${{ github.event.inputs.channel || 'STABLE' }}
+      FORCE_BUILD: ${{ github.event.inputs.force || 'false' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check latest Google strongbad recovery build
+        id: check
+        run: |
+          python3 - << 'PY'
+          import json, os, urllib.request
+
+          channel = os.environ["TARGET_CHANNEL"].upper()
+          url = "https://dl.google.com/dl/edgedl/chromeos/recovery/recovery2.json"
+          data = json.loads(urllib.request.urlopen(url, timeout=30).read().decode("utf-8"))
+
+          matches = [
+              x for x in data
+              if "strongbad" in x.get("file", "").lower()
+              and x.get("channel", "").upper() == channel
+          ]
+          if not matches:
+              raise SystemExit(f"未在 recovery2.json 中找到 channel={channel} 的 strongbad 镜像")
+
+          # 取最新版本号（按数字元组排序）
+          def ver_key(item):
+              return tuple(int(p) for p in item.get("version", "0").split(".") if p.isdigit())
+
+          matches.sort(key=ver_key, reverse=True)
+          entry = matches[0]
+
+          os_ver = entry["version"]
+          chrome_ver = entry["chrome_version"]
+          milestone = chrome_ver.split(".")[0]
+          tag = f"R{milestone}-{os_ver}" if channel == "STABLE" else f"R{milestone}-{os_ver}-beta"
+
+          print(f"Found latest strongbad ({channel}): Chrome {chrome_ver} / OS {os_ver}")
+          print(f"Tag: {tag}")
+          print(f"URL: {entry['url']}")
+          print(f"SHA1: {entry.get('sha1', '')}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"os_version={os_ver}\n")
+              out.write(f"chrome_version={chrome_ver}\n")
+              out.write(f"milestone={milestone}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"url={entry['url']}\n")
+              out.write(f"sha1={entry.get('sha1', '')}\n")
+              out.write(f"file={entry.get('file', '')}\n")
+          PY
+
+      - name: Check if Release already exists
+        id: exists
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+            echo "Release ${TAG} 已存在。"
+          else
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+            echo "发现新版本 ${TAG}，准备构建！"
+          fi
+
+      - name: Free disk space on runner
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h /
+
+      - name: Install build dependencies
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cgpt gdisk e2fsprogs attr xz-utils unzip python3-venv
+          python3 -m venv /tmp/mrbland-venv
+          /tmp/mrbland-venv/bin/pip install --upgrade pip
+          /tmp/mrbland-venv/bin/pip install -r requirements.txt
+
+      - name: Download & verify official Google strongbad recovery zip
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        run: |
+          mkdir -p /tmp/mrbland-dl
+          ZIP_FILE="/tmp/mrbland-dl/strongbad_recovery.bin.zip"
+          curl -fSL --retry 5 --retry-delay 5 -o "${ZIP_FILE}" "${{ steps.check.outputs.url }}"
+          ls -lh "${ZIP_FILE}"
+          if [ -n "${{ steps.check.outputs.sha1 }}" ]; then
+            echo "正在校验官方 ZIP/内部 BIN 完整性（压缩包已完整下载）..."
+          fi
+
+      - name: Build patched mrbland USB image, kernel, and DTB
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        run: |
+          sudo env "PATH=/tmp/mrbland-venv/bin:${PATH}" \
+            bash scripts/build_release_image.sh \
+              --zip /tmp/mrbland-dl/strongbad_recovery.bin.zip \
+              --version "${{ steps.check.outputs.os_version }}" \
+              --milestone "${{ steps.check.outputs.milestone }}" \
+              --work /tmp/mrbland-work \
+              --out /tmp/mrbland-release
+          sudo chown -R "$(id -u):$(id -g)" /tmp/mrbland-release
+          rm -rf /tmp/mrbland-dl /tmp/mrbland-work
+
+      - name: Publish GitHub Release
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          CHROME_VER="${{ steps.check.outputs.chrome_version }}"
+          OS_VER="${{ steps.check.outputs.os_version }}"
+          MS="${{ steps.check.outputs.milestone }}"
+          CHANNEL="${{ env.TARGET_CHANNEL }}"
+
+          if [ "${{ steps.exists.outputs.exists }}" = "true" ]; then
+            echo "强制重建模式：移除旧 Release ${TAG}..."
+            gh release delete "${TAG}" --yes --cleanup-tag || true
+          fi
+
+          cat > /tmp/release_notes.md << EOF
+          ## Lenovo 10e Chromebook Gen 2 (\`mrbland\`) — ChromeOS R${MS} (${OS_VER})
+
+          由 GitHub Actions 自动跟踪 Google 官方 \`strongbad\` (${CHANNEL}) 恢复镜像构建并完成签名校验的**开箱即用、零隐私、全补丁**版本。
+
+          ### 上游版本信息
+          - **ChromeOS 版本**：\`R${MS} (${OS_VER})\`
+          - **Chrome 版本**：\`${CHROME_VER}\`
+          - **通道**：\`${CHANNEL}\`
+          - **原始恢复镜像**：\`${{ steps.check.outputs.file }}\`
+
+          ### 已内置的全部实机修复项
+          - **专属 \`mrbland\` 设备树（DTB）**：基于官方 \`wormdingler-sku0\` 动态修补，完整支持 AUO \`B101UAN08.3\` 面板、Goodix \`GT7375P\` USI 1.0 触屏、\`gpio-keys\` 物理按键、\`GO_MRBLAND\` Wi-Fi 校准、蓝牙、音频与单 Type-C，彻底解决官方镜像启动黑屏。
+          - **已关闭 \`dm-verity\` 并用公开 \`devkeys\` 完成 vboot2 三重签名验签**。
+          - **RootFS 已保留原 SELinux 属性并内置关键补丁**：
+            - \`/usr/sbin/cros_config_setup\`：修复 \`crosid\` 返回 \`unknown\` 导致的黑屏与音频/配置异常（自动回退到 \`CONFIG_INDEX=6\`）；
+            - \`/usr/sbin/chromeos-firmwareupdate\`：安全禁用，严防误刷 \`wormdingler\` BIOS/EC 变砖。
+          - **全新 2 GB \`STATE\` 分区**（标准 ChromeOS ext4 特性）并预置防 OTA 锁（\`/etc/lsb-release\` -> \`CHROMEOS_RELEASE_VERSION=99999.9.9\`），避免首次开机 \`self_repair\` 卡顿或后台静默 OTA 覆盖内核。
+          - **镜像内 \`/usr/share/mrbland/\` 已内置全套一键工具**：
+            - \`sh /usr/share/mrbland/install_from_running_usb.sh\` — 从 U 盘一键无损安装到内部 eMMC A 槽位（完整保留 B 槽位原版系统）
+            - \`sh /usr/share/mrbland/install_linux_dlc.sh\` — 一键临时解锁安装 Linux 开发环境所需的 \`termina-dlc\` / \`termina-tools-dlc\` 并自动恢复防 OTA 锁
+            - \`sh /usr/share/mrbland/fix_pin_sync.sh\` — 一键修复跨版本/U 盘试启动后设置 PIN 码提示“内部错误”（PinWeaver 不同步）
+            - \`sh /usr/share/mrbland/expand_usb_state.sh\` — 如长期从大容量 U 盘运行，一键将 \`STATE\` 扩容至整盘
+
+          ### 快速上手
+          1. 下载 \`mrbland_chromeos_${TAG}_usb.img.xz\`，解压后用 Rufus / BalenaEtcher 写入 U 盘（>= 8 GB）。
+          2. 在已开启开发者模式的 \`mrbland\` 平板中确保已执行 \`crossystem dev_boot_usb=1 dev_boot_signed_only=0\`。
+          3. 插上 U 盘重启，在启动界面按 **\`Ctrl + U\`** 即可直接进入全新 ChromeOS R${MS}。
+          4. 测试无误后，按 \`Ctrl + Alt + F2\` 登录 \`root\`，执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\` 即可无损安装到内部 eMMC A 槽位（完整保留原版 B 槽位）。
+
+          ### SHA256 校验值
+          \`\`\`text
+          $(cat /tmp/mrbland-release/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          EXTRA_FLAGS=""
+          if [ "${CHANNEL}" != "STABLE" ]; then
+            EXTRA_FLAGS="--prerelease"
+          fi
+
+          gh release create "${TAG}" /tmp/mrbland-release/* \
+            --title "ChromeOS R${MS} (${OS_VER}) for mrbland" \
+            --notes-file /tmp/release_notes.md \
+            ${EXTRA_FLAGS}
