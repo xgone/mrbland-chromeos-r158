@@ -134,7 +134,7 @@ jobs:
               --work /tmp/mrbland-work \
               --out /tmp/mrbland-release
           sudo chown -R "$(id -u):$(id -g)" /tmp/mrbland-release
-          rm -rf /tmp/mrbland-dl /tmp/mrbland-work
+          sudo rm -rf /tmp/mrbland-dl /tmp/mrbland-work
 
       - name: Publish GitHub Release
         if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
