@@ -322,6 +322,14 @@
         <span class="badge primary">自动回滚防变砖</span>
       </div>
       <div class="row">
+        <div class="field" style="min-width: 240px;">
+          <label for="selSource">更新源（国内免代理推荐自动 / CNB）</label>
+          <select id="selSource">
+            <option value="auto">自动（优先腾讯 CNB 国内源，失败回退 GitHub）</option>
+            <option value="cnb">腾讯 CNB 国内高速镜像（cnb.cool）</option>
+            <option value="github">GitHub 官方源</option>
+          </select>
+        </div>
         <div class="field" style="max-width: 190px;">
           <label for="selChannel">更新通道</label>
           <select id="selChannel">
@@ -330,7 +338,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="inpMirror">GitHub 下载加速前缀（可选，国内弱网可填）</label>
+          <label for="inpMirror">GitHub 加速前缀（仅 GitHub 源生效，可选）</label>
           <input id="inpMirror" type="text" placeholder="留空直连，例如 https://gh-proxy.com/">
         </div>
       </div>
@@ -471,6 +479,7 @@
         lb.textContent = st.ota_lock_active ? '防官方 OTA 锁：已开启 (99999.9.9)' : '防官方 OTA 锁：未开启';
 
         if (!$('inpMirror').dataset.edited) {
+          $('selSource').value = (st.config && st.config.source) || 'auto';
           $('selChannel').value = (st.config && st.config.channel) || 'STABLE';
           $('inpMirror').value = (st.config && st.config.mirror) || '';
         }
@@ -491,6 +500,7 @@
       $('btnCheck').disabled = true;
       try {
         const res = await api('/api/check', 'POST', {
+          source: $('selSource').value,
           channel: $('selChannel').value,
           mirror: $('inpMirror').value.trim()
         });
@@ -516,10 +526,11 @@
           $('btnInstall').style.display = 'none';
           $('btnForceInstall').style.display = 'inline-flex';
         }
+        const srcBadge = `<span class="badge ok">${res.source_label || res.source_used || '官方源'}</span>`;
         box.innerHTML = `
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
             <strong>云端版本：${res.remote_tag}（Chrome ${res.remote_chrome_version} · ${res.channel}）</strong>
-            ${statusHtml}
+            <div class="row">${srcBadge}${statusHtml}</div>
           </div>
           <div style="font-size:13px; color:var(--muted);">
             更新包体积：内核 ${res.kernel_size_mb} MB + RootFS ${res.rootfs_size_mb} MB（zstd 高速解压） ·
@@ -543,6 +554,7 @@
       if (!confirm(msg)) return;
       try {
         await api('/api/install', 'POST', {
+          source: $('selSource').value,
           channel: $('selChannel').value,
           mirror: $('inpMirror').value.trim(),
           force

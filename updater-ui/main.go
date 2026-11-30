@@ -32,6 +32,7 @@ var webFS embed.FS
 const (
 	defaultListen     = "127.0.0.1:13580"
 	defaultRepo       = "xgone/mrbland-chromeos-r158"
+	defaultCNBRepo    = "mrbland-ota/releases"
 	configFilePath    = "/mnt/stateful_partition/etc/mrbland-updater-ui.json"
 	otaLockFilePath   = "/mnt/stateful_partition/etc/lsb-release"
 	systemLsbPath     = "/etc/lsb-release"
@@ -41,9 +42,11 @@ const (
 )
 
 type UserConfig struct {
-	Channel string `json:"channel"`
-	Mirror  string `json:"mirror"`
-	Repo    string `json:"repo"`
+	Source  string `json:"source"`   // auto, cnb, github
+	Channel string `json:"channel"`  // STABLE, BETA
+	Mirror  string `json:"mirror"`   // GitHub 加速前缀
+	Repo    string `json:"repo"`     // GitHub 仓库
+	CNBRepo string `json:"cnb_repo"` // 腾讯 CNB 镜像仓库
 }
 
 type SlotInfo struct {
@@ -92,6 +95,8 @@ type SystemStatus struct {
 }
 
 type CheckResult struct {
+	SourceUsed     string `json:"source_used"`
+	SourceLabel    string `json:"source_label"`
 	LocalTag       string `json:"local_tag"`
 	LocalOSVer     string `json:"local_os_version"`
 	RemoteTag      string `json:"remote_tag"`
@@ -142,30 +147,44 @@ func newApp(listenAddr string) *App {
 
 func (a *App) loadConfig() UserConfig {
 	cfg := UserConfig{
+		Source:  "auto",
 		Channel: "STABLE",
 		Mirror:  "",
 		Repo:    defaultRepo,
+		CNBRepo: defaultCNBRepo,
 	}
 	raw, err := os.ReadFile(configFilePath)
 	if err != nil {
 		return cfg
 	}
 	_ = json.Unmarshal(raw, &cfg)
+	if cfg.Source != "auto" && cfg.Source != "cnb" && cfg.Source != "github" {
+		cfg.Source = "auto"
+	}
 	if cfg.Channel != "STABLE" && cfg.Channel != "BETA" {
 		cfg.Channel = "STABLE"
 	}
 	if strings.TrimSpace(cfg.Repo) == "" {
 		cfg.Repo = defaultRepo
+	}
+	if strings.TrimSpace(cfg.CNBRepo) == "" {
+		cfg.CNBRepo = defaultCNBRepo
 	}
 	return cfg
 }
 
 func (a *App) saveConfig(cfg UserConfig) {
+	if cfg.Source != "auto" && cfg.Source != "cnb" && cfg.Source != "github" {
+		cfg.Source = "auto"
+	}
 	if cfg.Channel != "STABLE" && cfg.Channel != "BETA" {
 		cfg.Channel = "STABLE"
 	}
 	if strings.TrimSpace(cfg.Repo) == "" {
 		cfg.Repo = defaultRepo
+	}
+	if strings.TrimSpace(cfg.CNBRepo) == "" {
+		cfg.CNBRepo = defaultCNBRepo
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -410,26 +429,72 @@ type otaManifest struct {
 	ChromeVersion string `json:"chrome_version"`
 	Channel       string `json:"channel"`
 	PublishedAt   string `json:"published_at"`
+	ReleaseURL    string `json:"release_url"`
 	Kernel        struct {
 		Filename string `json:"filename"`
 		Size     int64  `json:"size"`
 		SHA256   string `json:"sha256"`
+		URL      string `json:"url"`
 	} `json:"kernel"`
 	Rootfs struct {
 		Filename       string `json:"filename"`
 		CompressedSize int64  `json:"compressed_size"`
 		RawSize        int64  `json:"raw_size"`
+		URL            string `json:"url"`
 	} `json:"rootfs"`
 }
 
-func (a *App) checkRemoteUpdate(channel, mirror, repo string) (*CheckResult, error) {
+func (a *App) checkFromCNB(channel, cnbRepo string) (*CheckResult, error) {
+	if cnbRepo == "" {
+		cnbRepo = defaultCNBRepo
+	}
+	chDir := "stable"
+	if channel == "BETA" {
+		chDir = "beta"
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	mfURL := fmt.Sprintf("https://cnb.cool/%s/-/git/raw/main/%s/ota-manifest.json", cnbRepo, chDir)
+	var mf otaManifest
+	if err := httpGetJSON(client, mfURL, &mf); err != nil {
+		return nil, fmt.Errorf("连接腾讯 CNB 镜像源失败: %w", err)
+	}
+	if mf.Tag == "" || mf.OSVersion == "" {
+		return nil, errors.New("CNB 镜像清单内容无效")
+	}
+	lsb := parseKVFile(systemLsbPath)
+	localOS := lsb["CHROMEOS_RELEASE_VERSION"]
+	localMS := lsb["CHROMEOS_RELEASE_CHROME_MILESTONE"]
+	localTag := fmt.Sprintf("R%s-%s", localMS, localOS)
+
+	relURL := mf.ReleaseURL
+	if relURL == "" {
+		relURL = fmt.Sprintf("https://cnb.cool/%s/-/releases/tag/%s", cnbRepo, mf.Tag)
+	}
+	cmp := compareVersions(localOS, mf.OSVersion)
+	return &CheckResult{
+		SourceUsed:     "cnb",
+		SourceLabel:    "腾讯 CNB 国内高速源",
+		LocalTag:       localTag,
+		LocalOSVer:     localOS,
+		RemoteTag:      mf.Tag,
+		RemoteOSVer:    mf.OSVersion,
+		RemoteChrome:   mf.ChromeVersion,
+		Channel:        mf.Channel,
+		IsNewer:        cmp < 0,
+		IsSame:         cmp == 0,
+		KernelSizeMB:   mf.Kernel.Size / (1024 * 1024),
+		RootfsSizeMB:   mf.Rootfs.CompressedSize / (1024 * 1024),
+		PublishedAt:    mf.PublishedAt,
+		ReleaseURL:     relURL,
+		HasOTAManifest: true,
+	}, nil
+}
+
+func (a *App) checkFromGitHub(channel, mirror, repo string) (*CheckResult, error) {
 	if repo == "" {
 		repo = defaultRepo
 	}
-	if channel != "BETA" {
-		channel = "STABLE"
-	}
-	client := &http.Client{Timeout: 25 * time.Second}
+	client := &http.Client{Timeout: 20 * time.Second}
 
 	var rel ghRelease
 	if channel == "BETA" {
@@ -461,6 +526,8 @@ func (a *App) checkRemoteUpdate(channel, mirror, repo string) (*CheckResult, err
 	}
 	if manifestURL == "" {
 		return &CheckResult{
+			SourceUsed:     "github",
+			SourceLabel:    "GitHub 官方源",
 			LocalTag:       localTag,
 			LocalOSVer:     localOS,
 			RemoteTag:      rel.TagName,
@@ -477,6 +544,8 @@ func (a *App) checkRemoteUpdate(channel, mirror, repo string) (*CheckResult, err
 
 	cmp := compareVersions(localOS, mf.OSVersion)
 	return &CheckResult{
+		SourceUsed:     "github",
+		SourceLabel:    "GitHub 官方源",
 		LocalTag:       localTag,
 		LocalOSVer:     localOS,
 		RemoteTag:      mf.Tag,
@@ -491,6 +560,28 @@ func (a *App) checkRemoteUpdate(channel, mirror, repo string) (*CheckResult, err
 		ReleaseURL:     rel.HTMLURL,
 		HasOTAManifest: true,
 	}, nil
+}
+
+func (a *App) checkRemoteUpdate(cfg UserConfig) (*CheckResult, error) {
+	if cfg.Channel != "BETA" {
+		cfg.Channel = "STABLE"
+	}
+	switch cfg.Source {
+	case "cnb":
+		return a.checkFromCNB(cfg.Channel, cfg.CNBRepo)
+	case "github":
+		return a.checkFromGitHub(cfg.Channel, cfg.Mirror, cfg.Repo)
+	default:
+		res, cnbErr := a.checkFromCNB(cfg.Channel, cfg.CNBRepo)
+		if cnbErr == nil {
+			return res, nil
+		}
+		ghRes, ghErr := a.checkFromGitHub(cfg.Channel, cfg.Mirror, cfg.Repo)
+		if ghErr == nil {
+			return ghRes, nil
+		}
+		return nil, fmt.Errorf("CNB 国内源 (%v) 与 GitHub 官方源 (%v) 均连接失败", cnbErr, ghErr)
+	}
 }
 
 func (a *App) broadcastTask() {
@@ -828,12 +919,17 @@ func (a *App) routes() http.Handler {
 			return
 		}
 		var req struct {
+			Source  string `json:"source"`
 			Channel string `json:"channel"`
 			Mirror  string `json:"mirror"`
 			Repo    string `json:"repo"`
+			CNBRepo string `json:"cnb_repo"`
 		}
 		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req)
 		cfg := a.loadConfig()
+		if req.Source == "auto" || req.Source == "cnb" || req.Source == "github" {
+			cfg.Source = req.Source
+		}
 		if req.Channel == "STABLE" || req.Channel == "BETA" {
 			cfg.Channel = req.Channel
 		}
@@ -841,9 +937,12 @@ func (a *App) routes() http.Handler {
 		if strings.TrimSpace(req.Repo) != "" {
 			cfg.Repo = strings.TrimSpace(req.Repo)
 		}
+		if strings.TrimSpace(req.CNBRepo) != "" {
+			cfg.CNBRepo = strings.TrimSpace(req.CNBRepo)
+		}
 		a.saveConfig(cfg)
 
-		res, err := a.checkRemoteUpdate(cfg.Channel, cfg.Mirror, cfg.Repo)
+		res, err := a.checkRemoteUpdate(cfg)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
@@ -857,9 +956,11 @@ func (a *App) routes() http.Handler {
 			return
 		}
 		var req struct {
+			Source  string `json:"source"`
 			Channel string `json:"channel"`
 			Mirror  string `json:"mirror"`
 			Repo    string `json:"repo"`
+			CNBRepo string `json:"cnb_repo"`
 			Tag     string `json:"tag"`
 			Force   bool   `json:"force"`
 		}
@@ -869,6 +970,9 @@ func (a *App) routes() http.Handler {
 		}
 
 		cfg := a.loadConfig()
+		if req.Source == "auto" || req.Source == "cnb" || req.Source == "github" {
+			cfg.Source = req.Source
+		}
 		if req.Channel == "STABLE" || req.Channel == "BETA" {
 			cfg.Channel = req.Channel
 		}
@@ -876,9 +980,12 @@ func (a *App) routes() http.Handler {
 		if strings.TrimSpace(req.Repo) != "" {
 			cfg.Repo = strings.TrimSpace(req.Repo)
 		}
+		if strings.TrimSpace(req.CNBRepo) != "" {
+			cfg.CNBRepo = strings.TrimSpace(req.CNBRepo)
+		}
 		a.saveConfig(cfg)
 
-		args := []string{"--yes", "--repo", cfg.Repo}
+		args := []string{"--yes", "--source", cfg.Source, "--cnb-repo", cfg.CNBRepo, "--repo", cfg.Repo}
 		if cfg.Channel == "BETA" {
 			args = append(args, "--beta")
 		}

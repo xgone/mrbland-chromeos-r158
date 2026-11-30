@@ -13,10 +13,11 @@
 
 ---
 
-## 📦 构建包下载位置（持续更新）
+## 📦 构建包下载位置（持续更新 · 国内/海外双源同步）
 
-- **最新稳定版一键下载（推荐）**：https://github.com/xgone/mrbland-chromeos-r158/releases/latest
-- **全部历史版本与 Beta 通道**：https://github.com/xgone/mrbland-chromeos-r158/releases
+- **国内高速镜像（腾讯 CNB，免代理直连推荐）**：https://cnb.cool/mrbland-ota/releases/-/releases
+- **GitHub 最新稳定版**：https://github.com/xgone/mrbland-chromeos-r158/releases/latest
+- **GitHub 全部历史版本与 Beta 通道**：https://github.com/xgone/mrbland-chromeos-r158/releases
 - **自动构建流水线记录**：https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml
 
 每个 Release 版本均包含以下文件（附带 `SHA256SUMS.txt` 校验清单）：
@@ -237,19 +238,20 @@ reboot
 2. 后台守护进程 `mrbland-updater-ui` 由系统 Upstart 开机自启，仅监听本机回环地址并带 `Host` / `Origin` / `CSRF` 防护，外部网络无法访问。
 3. 在界面中可直接操作：
    - **查看状态**：实时显示当前 ChromeOS 版本、Linux 内核、A/B 槽位各自的版本与启动属性、防官方 OTA 锁状态、数据分区剩余空间；
-   - **检查并安装平行更新**：可选 `Stable / Beta` 通道、可填国内 GitHub 加速前缀（如 `https://gh-proxy.com/`），点击安装后页面实时展示下载进度条、SHA256 校验与写入日志，完成后点击 **「立即重启进入新系统」** 即可；
+   - **检查并安装平行更新（支持 CNB / GitHub 双源自动切换）**：默认策略为 **「自动（优先腾讯 CNB 国内高速镜像，失败自动回退 GitHub）」**，国内用户免代理即可高速检查与下载；可选 `Stable / Beta` 通道，点击安装后页面实时展示下载进度条、SHA256 校验与写入日志，完成后点击 **「立即重启进入新系统」** 即可；
    - **系统维护工具卡片**：内置一键安装 Linux 虚拟机 DLC、一键手动切换 A/B 启动槽位、一键修复 PIN 码内部错误。
 
 ### 方式二：命令行热更新（SSH / VT2）
 ```sh
-# 1. 仅检查 GitHub Releases 是否有新版本（只读，不修改磁盘）
+# 1. 仅检查是否有新版本（默认优先腾讯 CNB 国内源，失败自动回退 GitHub）
 sudo mrbland-update --check
 
 # 2. 一键下载、校验 SHA256 并写入备用槽位（A/B 交替无缝更新，个人数据不动）
 sudo mrbland-update
 
-# 3. 国内网络可选添加 GitHub 加速前缀（支持断点续传）
-sudo mrbland-update --mirror https://gh-proxy.com/
+# 3. 手动指定单一更新源（cnb / github / auto）
+sudo mrbland-update --source cnb
+sudo mrbland-update --source github --mirror https://gh-proxy.com/
 
 # 4. 安装 Beta 通道或指定/回退到某个历史版本
 sudo mrbland-update --beta

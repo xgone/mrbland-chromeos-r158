@@ -205,3 +205,16 @@ jobs:
             --title "ChromeOS R${MS} (${OS_VER}) for mrbland" \
             --notes-file /tmp/release_notes.md \
             ${EXTRA_FLAGS}
+
+      - name: Sync Release & OTA Manifest to Tencent CNB (Domestic Mirror)
+        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        env:
+          CNB_REPO: ${{ secrets.CNB_REPO }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          python3 scripts/sync_to_cnb.py \
+            --release-dir /tmp/mrbland-release \
+            --tag "${{ steps.check.outputs.tag }}" \
+            --title "ChromeOS R${{ steps.check.outputs.milestone }} (${{ steps.check.outputs.os_version }}) for mrbland" \
+            --notes-file /tmp/release_notes.md \
+            --channel "${{ env.TARGET_CHANNEL }}"
