@@ -999,8 +999,12 @@ func (a *App) routes() http.Handler {
 			args = append(args, "--force")
 		}
 
+		updaterBin := "/usr/sbin/mrbland-update"
+		if _, err := os.Stat(updaterBin); err != nil {
+			updaterBin = "/usr/local/bin/mrbland-update"
+		}
 		title := "执行平行更新（A/B 双槽位在线热更新）"
-		if err := a.startCommandTask("ota", title, true, "/usr/sbin/mrbland-update", args...); err != nil {
+		if err := a.startCommandTask("ota", title, true, updaterBin, args...); err != nil {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
@@ -1012,7 +1016,12 @@ func (a *App) routes() http.Handler {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		err := a.startCommandTask("dlc", "安装 Linux 开发环境官方 DLC (termina-dlc)", false, "/bin/sh", "/usr/share/mrbland/install_linux_dlc.sh")
+		dlcScript := "/usr/share/mrbland/install_linux_dlc.sh"
+		if _, err := os.Stat(dlcScript); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请先完成平行更新并重启进入新版 ChromeOS 后再使用一键安装 DLC"})
+			return
+		}
+		err := a.startCommandTask("dlc", "安装 Linux 开发环境官方 DLC (termina-dlc)", false, "/bin/sh", dlcScript)
 		if err != nil {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return

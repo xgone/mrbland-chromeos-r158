@@ -305,7 +305,11 @@ echo "  个人数据保护: STATE 分区完全不动；新系统启动异常时�
 echo "================================================"
 if [ "${ASSUME_YES}" -eq 0 ]; then
   printf "确认开始下载并写入槽位 %s 请输入 YES: " "${TGT_SLOT}"
-  read -r CONFIRM
+  if [ -r /dev/tty ]; then
+    read -r CONFIRM </dev/tty
+  else
+    read -r CONFIRM
+  fi
   if [ "${CONFIRM}" != "YES" ]; then
     echo "已取消更新。"
     exit 0

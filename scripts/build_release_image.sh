@@ -140,6 +140,8 @@ if [ -d "${REPO_ROOT}/updater-ui" ] && command -v go >/dev/null 2>&1; then
     GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "${UI_BIN_PATH}" .
   )
   ls -lh "${UI_BIN_PATH}"
+  cp "${UI_BIN_PATH}" "${OUT_DIR}/mrbland-updater-ui-linux-arm64"
+  chmod 0755 "${OUT_DIR}/mrbland-updater-ui-linux-arm64"
 fi
 
 RO_BYTE="$(dd if="${LOOP_DEV}p3" bs=1 skip=$((0x464 + 3)) count=1 status=none | od -An -tx1 | tr -d ' \n')"

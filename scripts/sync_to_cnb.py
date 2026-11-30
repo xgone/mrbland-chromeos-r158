@@ -68,6 +68,22 @@ def run_git(args, cwd, token=None):
     return proc.stdout.strip()
 
 
+def cnb_readme_content(repo):
+    return (
+        "# mrbland ChromeOS 国内高速镜像仓库\n\n"
+        "本仓库由 GitHub Actions 自动同步发布，为 Lenovo 10e Chromebook Gen 2 (`mrbland`) "
+        "提供中国大陆免代理高速 OTA 更新源与独立工具下载。\n\n"
+        "## 一键安装并在线 OTA 升级（免电脑、免 U 盘，原厂 R105 可直升）\n\n"
+        "在开发者模式平板上按 `Ctrl + Alt + → (F2)` 登录 `root` 执行：\n\n"
+        "```bash\n"
+        f"curl -fsSL https://cnb.cool/{repo}/-/git/raw/main/install.sh | bash\n"
+        "```\n\n"
+        "- 项目源码与完整文档：https://github.com/xgone/mrbland-chromeos-r158\n"
+        "- 稳定版 OTA 清单：`stable/ota-manifest.json`\n"
+        "- 测试版 OTA 清单：`beta/ota-manifest.json`\n"
+    )
+
+
 def ensure_main_branch(repo, token, work_dir):
     clone_dir = os.path.join(work_dir, "cnb_repo")
     if os.path.exists(clone_dir):
@@ -83,14 +99,7 @@ def ensure_main_branch(repo, token, work_dir):
         run_git(["remote", "add", "origin", auth_url], cwd=clone_dir, token=token)
         readme = os.path.join(clone_dir, "README.md")
         with open(readme, "w", encoding="utf-8", newline="\n") as f:
-            f.write(
-                "# mrbland ChromeOS 国内高速镜像仓库\n\n"
-                "本仓库由 GitHub Actions 自动同步发布，为 Lenovo 10e Chromebook Gen 2 (`mrbland`) "
-                "提供中国大陆免代理高速 OTA 更新源。\n\n"
-                "- 项目源码与完整文档：https://github.com/xgone/mrbland-chromeos-r158\n"
-                "- 稳定版 OTA 清单：`stable/ota-manifest.json`\n"
-                "- 测试版 OTA 清单：`beta/ota-manifest.json`\n"
-            )
+            f.write(cnb_readme_content(repo))
         run_git(["config", "user.name", "mrbland-bot"], cwd=clone_dir, token=token)
         run_git(["config", "user.email", "mrbland-bot@users.noreply.github.com"], cwd=clone_dir, token=token)
         run_git(["add", "README.md"], cwd=clone_dir, token=token)
@@ -101,6 +110,20 @@ def ensure_main_branch(repo, token, work_dir):
     run_git(["config", "user.name", "mrbland-bot"], cwd=clone_dir, token=token)
     run_git(["config", "user.email", "mrbland-bot@users.noreply.github.com"], cwd=clone_dir, token=token)
     return clone_dir
+
+
+def asset_exists_with_size(repo, tag, filename, expected_size):
+    url = f"{CNB_WEB}/{repo}/-/releases/download/{urllib.parse.quote(tag, safe='')}/{urllib.parse.quote(filename, safe='')}"
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "mrbland-cnb-sync"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status == 200:
+                cl = resp.headers.get("Content-Length")
+                if cl and int(cl) == expected_size:
+                    return True
+    except Exception:
+        return False
+    return False
 
 
 def get_or_create_release(repo, token, tag, title, notes, is_beta):
@@ -213,6 +236,8 @@ def main():
     parser.add_argument("--title", required=True, help="Release 标题")
     parser.add_argument("--notes-file", required=True, help="Release 说明 Markdown 文件")
     parser.add_argument("--channel", default="STABLE", choices=["STABLE", "BETA"])
+    parser.add_argument("--repo-root", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..")), help="本地源码仓库根目录（用于同步 install.sh 与 scripts/mrbland-update）")
+    parser.add_argument("--force-upload", action="store_true", help="强制重新上传所有大文件分片（默认跳过 CNB 上已存在且大小一致的分片）")
     parser.add_argument("--include-usb", action="store_true", help="同时分片上传 usb.img.xz（默认优先保障 OTA 镜像快速上线）")
     args = parser.parse_args()
 
@@ -244,26 +269,40 @@ def main():
         root_parts = split_file_with_sha256(root_path, parts_dir, PART_SIZE_BYTES)
         log(f"切分完成：共 {len(root_parts)} 片。")
 
-        # 收集待上传的小文件 + 全部分片
+        # 收集待上传的小文件（始终刷新上传，确保独立工具二进制与元数据实时生效）
         small_files = []
+        has_ui_bin = False
         for fn in sorted(os.listdir(args.release_dir)):
             fp = os.path.join(args.release_dir, fn)
             if not os.path.isfile(fp):
                 continue
-            if fn == root_file:
+            if fn == root_file or fn == "ota-manifest.json":
                 continue
             if fn.endswith("_usb.img.xz"):
                 continue
+            if fn == "mrbland-updater-ui-linux-arm64":
+                has_ui_bin = True
             small_files.append(fp)
 
-        upload_queue = small_files + [p["path"] for p in root_parts]
-        log(f"开始并发上传 {len(upload_queue)} 个 OTA 附件（并发线程数={UPLOAD_WORKERS}）...")
+        # 过滤掉 CNB 上已存在且大小一致的 128 MiB 分片（除非 --force-upload）
+        pending_parts = []
+        skipped_parts = 0
+        for p in root_parts:
+            if not args.force_upload and asset_exists_with_size(repo, args.tag, p["filename"], p["size"]):
+                skipped_parts += 1
+            else:
+                pending_parts.append(p["path"])
+        if skipped_parts:
+            log(f"跳过 {skipped_parts}/{len(root_parts)} 个 CNB 上已存在且大小一致的 RootFS 分片。")
+
+        upload_queue = small_files + pending_parts
+        log(f"开始并发上传 {len(upload_queue)} 个附件（小文件={len(small_files)}，分片={len(pending_parts)}，并发={UPLOAD_WORKERS}）...")
         t_all = time.time()
         with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as ex:
             futs = [ex.submit(upload_single_asset, repo, token, release_id, fp) for fp in upload_queue]
             for fut in as_completed(futs):
                 fut.result()
-        log(f"全部 OTA 附件上传完成，耗时 {time.time() - t_all:.1f}s！")
+        log(f"全部附件上传完成，耗时 {time.time() - t_all:.1f}s！")
 
         # 2. 生成带 CNB 直链与分片列表的 channel/ota-manifest.json 并原子推送到 main 分支
         dl_base = f"{CNB_WEB}/{repo}/-/releases/download/{args.tag}"
@@ -293,24 +332,59 @@ def main():
         os.makedirs(out_dir, exist_ok=True)
         shutil.copyfile(cnb_mf_asset, os.path.join(out_dir, "ota-manifest.json"))
 
-        run_git(["add", f"{channel_dir}/ota-manifest.json"], cwd=clone_dir, token=token)
-        if run_git(["status", "--porcelain"], cwd=clone_dir, token=token):
-            run_git(["commit", "-m", f"ota({channel_dir}): publish {args.tag} ({len(root_parts)} parts)"], cwd=clone_dir, token=token)
-            run_git(["push", "origin", "main"], cwd=clone_dir, token=token)
-            log(f"已更新 CNB 静态清单: {CNB_WEB}/{repo}/-/git/raw/main/{channel_dir}/ota-manifest.json")
+        # 同步一键安装脚本 install.sh、独立更新器 scripts/mrbland-update 与说明页 README.md 到 CNB main 分支
+        git_paths = [f"{channel_dir}/ota-manifest.json", "README.md"]
+        with open(os.path.join(clone_dir, "README.md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(cnb_readme_content(repo))
 
-        # 3. 端到端匿名可访问性校验（清单 + 首片附件）
+        src_install = os.path.join(args.repo_root, "install.sh")
+        if os.path.isfile(src_install):
+            dst_install = os.path.join(clone_dir, "install.sh")
+            shutil.copyfile(src_install, dst_install)
+            os.chmod(dst_install, 0o755)
+            git_paths.append("install.sh")
+
+        src_updater = os.path.join(args.repo_root, "scripts", "mrbland-update")
+        if os.path.isfile(src_updater):
+            dst_updater_dir = os.path.join(clone_dir, "scripts")
+            os.makedirs(dst_updater_dir, exist_ok=True)
+            dst_updater = os.path.join(dst_updater_dir, "mrbland-update")
+            shutil.copyfile(src_updater, dst_updater)
+            os.chmod(dst_updater, 0o755)
+            git_paths.append("scripts/mrbland-update")
+
+        run_git(["add"] + git_paths, cwd=clone_dir, token=token)
+        if run_git(["status", "--porcelain"], cwd=clone_dir, token=token):
+            run_git(["commit", "-m", f"ota({channel_dir}): publish {args.tag} ({len(root_parts)} parts) & sync standalone tools"], cwd=clone_dir, token=token)
+            run_git(["push", "origin", "main"], cwd=clone_dir, token=token)
+            log(f"已更新 CNB 静态清单与一键脚本: {CNB_WEB}/{repo}/-/git/raw/main/install.sh")
+
+        # 3. 端到端匿名可访问性校验（清单 + 首片附件 + 一键安装脚本 + 独立 UI 工具）
         raw_mf_url = f"{CNB_WEB}/{repo}/-/git/raw/main/{channel_dir}/ota-manifest.json"
         req = urllib.request.Request(raw_mf_url, headers={"User-Agent": "mrbland-cnb-verify"})
         with urllib.request.urlopen(req, timeout=20) as r:
             verified = json.loads(r.read().decode("utf-8"))
             assert verified["tag"] == args.tag, f"Tag mismatch: {verified['tag']} != {args.tag}"
             assert len(verified["rootfs"]["parts"]) == len(root_parts)
-        first_part_url = verified["rootfs"]["parts"][0]["url"]
-        req_h = urllib.request.Request(first_part_url, method="HEAD", headers={"User-Agent": "mrbland-cnb-verify"})
-        with urllib.request.urlopen(req_h, timeout=20) as rh:
-            assert rh.status == 200
-        log(f"CNB 匿名公开校验全部通过！清单={raw_mf_url}，首片={first_part_url}")
+
+        raw_checks = [
+            f"{CNB_WEB}/{repo}/-/git/raw/main/install.sh",
+            f"{CNB_WEB}/{repo}/-/git/raw/main/scripts/mrbland-update",
+        ]
+        for u in raw_checks:
+            req_g = urllib.request.Request(u, headers={"User-Agent": "mrbland-cnb-verify"})
+            with urllib.request.urlopen(req_g, timeout=20) as rg:
+                assert rg.status == 200 and len(rg.read()) > 100, f"GET {u} failed"
+
+        head_checks = [verified["rootfs"]["parts"][0]["url"]]
+        if has_ui_bin:
+            head_checks.append(f"{dl_base}/mrbland-updater-ui-linux-arm64")
+
+        for u in head_checks:
+            req_h = urllib.request.Request(u, method="HEAD", headers={"User-Agent": "mrbland-cnb-verify"})
+            with urllib.request.urlopen(req_h, timeout=20) as rh:
+                assert rh.status == 200, f"HEAD {u} returned {rh.status}"
+        log(f"CNB 匿名公开校验全部通过！共校验 {len(raw_checks) + len(head_checks) + 1} 个匿名直链。")
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

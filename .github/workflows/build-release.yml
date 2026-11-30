@@ -189,12 +189,11 @@ jobs:
             - \`sh /usr/share/mrbland/expand_usb_state.sh\` — 如长期从大容量 U 盘运行，一键将 \`STATE\` 扩容至整盘
 
           ### 快速上手
-          - **已安装本仓库系统（免 U 盘在线升级）**：打开 VT2 / SSH，直接执行 \`sudo mrbland-update\`（国内可加 \`--mirror https://gh-proxy.com/\` 等加速前缀），完成后重启即可。
-          - **首次安装（U 盘刷机）**：
-            1. 下载 \`mrbland_chromeos_${TAG}_usb.img.xz\`，解压后用 Rufus / BalenaEtcher 写入 U 盘（>= 8 GB）。
-            2. 在已开启开发者模式的 \`mrbland\` 平板中确保已执行 \`crossystem dev_boot_usb=1 dev_boot_signed_only=0\`。
-            3. 插上 U 盘重启，在启动界面按 **\`Ctrl + U\`** 即可直接进入全新 ChromeOS R${MS}。
-            4. 测试无误后，按 \`Ctrl + Alt + F2\` 登录 \`root\`，执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\` 即可无损安装到内部 eMMC A 槽位（完整保留原版 B 槽位）。
+          - **一键在线 OTA 升级（推荐，原厂 R105 可直升，免电脑免 U 盘）**：开发者模式平板按 \`Ctrl + Alt + → (F2)\` 登录 \`root\` 执行：
+            - 国内高速（腾讯 CNB）：\`curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | bash\`
+            - 海外备用（GitHub）：\`curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | bash\`
+          - **已安装本仓库系统**：直接在桌面启动器打开 **「平行更新」** 点击升级，或终端执行 \`sudo mrbland-update\`。
+          - **U 盘完整刷机（备用 / 救砖）**：下载 \`mrbland_chromeos_${TAG}_usb.img.xz\` 写入 U 盘（>= 8 GB），开机按 \`Ctrl + U\` 启动后执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\`。
 
           ### SHA256 校验值
           \`\`\`text
@@ -212,16 +211,25 @@ jobs:
             --notes-file /tmp/release_notes.md \
             ${EXTRA_FLAGS}
 
-      - name: Download existing GitHub Release assets for CNB-only sync
+      - name: Prepare existing GitHub Release & standalone UI binary for CNB-only sync
         if: env.SYNC_CNB_ONLY == 'true'
         run: |
           TAG="${{ steps.check.outputs.tag }}"
           mkdir -p /tmp/mrbland-release
           gh release download "${TAG}" --dir /tmp/mrbland-release --pattern 'ota-manifest.json' --pattern 'SHA256SUMS.txt' --pattern '*_kern_noverity.img' --pattern '*_ota_rootfs.img.zst' --pattern '*.dtb' --pattern '*.dts'
           gh release view "${TAG}" --json body -q '.body' > /tmp/release_notes.md
+
+          echo "编译最新独立 ARM64 平行更新图形工具 mrbland-updater-ui-linux-arm64..."
+          go version || (sudo apt-get update && sudo apt-get install -y golang-go)
+          (
+            cd updater-ui
+            GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/mrbland-release/mrbland-updater-ui-linux-arm64 .
+          )
+          chmod 0755 /tmp/mrbland-release/mrbland-updater-ui-linux-arm64
+          gh release upload "${TAG}" /tmp/mrbland-release/mrbland-updater-ui-linux-arm64 --clobber
           ls -lh /tmp/mrbland-release
 
-      - name: Sync Release & OTA Manifest to Tencent CNB (Domestic Mirror)
+      - name: Sync Release, standalone OTA tools & Manifest to Tencent CNB (Domestic Mirror)
         if: env.SYNC_CNB_ONLY == 'true' || steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
         env:
           CNB_REPO: ${{ secrets.CNB_REPO }}
@@ -232,4 +240,5 @@ jobs:
             --tag "${{ steps.check.outputs.tag }}" \
             --title "ChromeOS R${{ steps.check.outputs.milestone }} (${{ steps.check.outputs.os_version }}) for mrbland" \
             --notes-file /tmp/release_notes.md \
-            --channel "${{ env.TARGET_CHANNEL }}"
+            --channel "${{ env.TARGET_CHANNEL }}" \
+            $( [ "${{ env.FORCE_BUILD }}" = "true" ] && echo "--force-upload" || true )
