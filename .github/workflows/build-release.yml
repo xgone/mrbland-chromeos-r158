@@ -19,6 +19,11 @@ on:
         required: false
         default: false
         type: boolean
+      sync_cnb_only:
+        description: '仅将已有 GitHub Release 快速同步至腾讯 CNB 国内源（不重新构建镜像）'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -34,6 +39,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TARGET_CHANNEL: ${{ github.event.inputs.channel || 'STABLE' }}
       FORCE_BUILD: ${{ github.event.inputs.force || 'false' }}
+      SYNC_CNB_ONLY: ${{ github.event.inputs.sync_cnb_only || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -97,14 +103,14 @@ jobs:
           fi
 
       - name: Free disk space on runner
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY != 'true' && (steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true')
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
           df -h /
 
       - name: Install build dependencies
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY != 'true' && (steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true')
         run: |
           sudo apt-get update
           sudo apt-get install -y cgpt gdisk e2fsprogs attr xz-utils zstd unzip python3-venv
@@ -114,7 +120,7 @@ jobs:
           /tmp/mrbland-venv/bin/pip install -r requirements.txt
 
       - name: Download & verify official Google strongbad recovery zip
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY != 'true' && (steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true')
         run: |
           mkdir -p /tmp/mrbland-dl
           ZIP_FILE="/tmp/mrbland-dl/strongbad_recovery.bin.zip"
@@ -125,7 +131,7 @@ jobs:
           fi
 
       - name: Build patched mrbland USB image, OTA package, kernel, and DTB
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY != 'true' && (steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true')
         run: |
           sudo env "PATH=/tmp/mrbland-venv/bin:${PATH}" \
             bash scripts/build_release_image.sh \
@@ -140,7 +146,7 @@ jobs:
           sudo rm -rf /tmp/mrbland-dl /tmp/mrbland-work
 
       - name: Publish GitHub Release
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY != 'true' && (steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true')
         run: |
           TAG="${{ steps.check.outputs.tag }}"
           CHROME_VER="${{ steps.check.outputs.chrome_version }}"
@@ -206,8 +212,17 @@ jobs:
             --notes-file /tmp/release_notes.md \
             ${EXTRA_FLAGS}
 
+      - name: Download existing GitHub Release assets for CNB-only sync
+        if: env.SYNC_CNB_ONLY == 'true'
+        run: |
+          TAG="${{ steps.check.outputs.tag }}"
+          mkdir -p /tmp/mrbland-release
+          gh release download "${TAG}" --dir /tmp/mrbland-release --pattern 'ota-manifest.json' --pattern 'SHA256SUMS.txt' --pattern '*_kern_noverity.img' --pattern '*_ota_rootfs.img.zst' --pattern '*.dtb' --pattern '*.dts'
+          gh release view "${TAG}" --json body -q '.body' > /tmp/release_notes.md
+          ls -lh /tmp/mrbland-release
+
       - name: Sync Release & OTA Manifest to Tencent CNB (Domestic Mirror)
-        if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
+        if: env.SYNC_CNB_ONLY == 'true' || steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
         env:
           CNB_REPO: ${{ secrets.CNB_REPO }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}

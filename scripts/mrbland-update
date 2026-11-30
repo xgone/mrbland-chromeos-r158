@@ -312,18 +312,32 @@ if [ "${ASSUME_YES}" -eq 0 ]; then
   fi
 fi
 
-# 3. 下载到磁盘缓存（支持断点续传）并严格校验 SHA256
+# 3. 下载到磁盘缓存（支持单文件或 CNB 128MB 分片断点续传）并严格校验 SHA256
 OTA_DIR="/usr/local/tmp/mrbland-ota/${REMOTE_TAG}"
 mkdir -p "${OTA_DIR}"
 KERN_LOCAL="${OTA_DIR}/${KERN_FILE}"
 ROOT_LOCAL="${OTA_DIR}/${ROOT_FILE}"
+PARTS_COUNT="$(printf '%s' "${MANIFEST_JSON}" | jq -r '(.rootfs.parts // []) | length')"
 
 echo ""
 echo "[1/5] 正在下载内核 (${KERN_FILE})..."
 curl -fL --retry 5 --retry-delay 3 -C - -o "${KERN_LOCAL}" "${KERN_URL}"
 
-echo "[2/5] 正在下载 RootFS (${ROOT_FILE})（支持断点续传）..."
-curl -fL --retry 5 --retry-delay 3 -C - -o "${ROOT_LOCAL}" "${ROOT_URL}"
+echo "[2/5] 正在下载 RootFS（支持断点续传）..."
+PART_FILES=()
+if [ "${PARTS_COUNT}" -gt 0 ]; then
+  echo "      检测到分片高速镜像，共 ${PARTS_COUNT} 片（每片约 128 MB）..."
+  for idx in $(seq 0 $((PARTS_COUNT - 1))); do
+    P_NAME="$(printf '%s' "${MANIFEST_JSON}" | jq -r ".rootfs.parts[${idx}].filename")"
+    P_URL="$(printf '%s' "${MANIFEST_JSON}" | jq -r ".rootfs.parts[${idx}].url")"
+    P_LOCAL="${OTA_DIR}/${P_NAME}"
+    echo "      下载分片 $((idx + 1))/${PARTS_COUNT}: ${P_NAME}"
+    curl -fL --retry 5 --retry-delay 3 -C - -o "${P_LOCAL}" "${P_URL}"
+    PART_FILES+=("${P_LOCAL}")
+  done
+else
+  curl -fL --retry 5 --retry-delay 3 -C - -o "${ROOT_LOCAL}" "${ROOT_URL}"
+fi
 
 echo "[3/5] 正在校验 SHA256 完整性..."
 ACT_KERN_SHA="$(sha256sum "${KERN_LOCAL}" | awk '{print $1}')"
@@ -334,13 +348,28 @@ if [ "${ACT_KERN_SHA}" != "${KERN_SHA256}" ]; then
 fi
 echo "      内核 SHA256 校验通过: ${ACT_KERN_SHA}"
 
-ACT_ROOT_SHA="$(sha256sum "${ROOT_LOCAL}" | awk '{print $1}')"
-if [ "${ACT_ROOT_SHA}" != "${ROOT_ZST_SHA256}" ]; then
-  echo "错误: RootFS SHA256 校验失败！预期 ${ROOT_ZST_SHA256}，实际 ${ACT_ROOT_SHA}" >&2
-  rm -f "${ROOT_LOCAL}"
-  exit 1
+if [ "${PARTS_COUNT}" -gt 0 ]; then
+  for idx in $(seq 0 $((PARTS_COUNT - 1))); do
+    P_NAME="$(printf '%s' "${MANIFEST_JSON}" | jq -r ".rootfs.parts[${idx}].filename")"
+    P_SHA="$(printf '%s' "${MANIFEST_JSON}" | jq -r ".rootfs.parts[${idx}].sha256")"
+    P_LOCAL="${OTA_DIR}/${P_NAME}"
+    ACT_P_SHA="$(sha256sum "${P_LOCAL}" | awk '{print $1}')"
+    if [ "${ACT_P_SHA}" != "${P_SHA}" ]; then
+      echo "错误: 分片 ${P_NAME} SHA256 校验失败！预期 ${P_SHA}，实际 ${ACT_P_SHA}" >&2
+      rm -f "${P_LOCAL}"
+      exit 1
+    fi
+  done
+  echo "      全部 ${PARTS_COUNT} 个分片 SHA256 校验通过！"
+else
+  ACT_ROOT_SHA="$(sha256sum "${ROOT_LOCAL}" | awk '{print $1}')"
+  if [ "${ACT_ROOT_SHA}" != "${ROOT_ZST_SHA256}" ]; then
+    echo "错误: RootFS SHA256 校验失败！预期 ${ROOT_ZST_SHA256}，实际 ${ACT_ROOT_SHA}" >&2
+    rm -f "${ROOT_LOCAL}"
+    exit 1
+  fi
+  echo "      RootFS SHA256 校验通过: ${ACT_ROOT_SHA}"
 fi
-echo "      RootFS SHA256 校验通过: ${ACT_ROOT_SHA}"
 
 # 4. 写入备用槽位 KERN + ROOT
 echo "[4/5] 正在写入槽位 ${TGT_SLOT}..."
@@ -348,7 +377,11 @@ echo "      写入内核 -> ${TGT_KERN_DEV}"
 dd if="${KERN_LOCAL}" of="${TGT_KERN_DEV}" bs=4M conv=fsync status=progress
 
 echo "      流式解压并写入系统分区 -> ${TGT_ROOT_DEV}"
-zstd -dc "${ROOT_LOCAL}" | dd of="${TGT_ROOT_DEV}" bs=4M conv=fsync status=progress
+if [ "${PARTS_COUNT}" -gt 0 ]; then
+  cat "${PART_FILES[@]}" | zstd -dc | dd of="${TGT_ROOT_DEV}" bs=4M conv=fsync status=progress
+else
+  zstd -dc "${ROOT_LOCAL}" | dd of="${TGT_ROOT_DEV}" bs=4M conv=fsync status=progress
+fi
 
 HOOK_DIR="/mnt/stateful_partition/etc/mrbland-ota-hooks.d"
 if [ -d "${HOOK_DIR}" ] && [ -n "$(ls -A "${HOOK_DIR}"/*.sh 2>/dev/null || true)" ]; then
