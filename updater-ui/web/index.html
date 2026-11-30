@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__CSRF_TOKEN__">
+  <meta name="theme-color" content="#1a73e8">
+  <title>平行更新 · mrbland ChromeOS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-2: #edf2fa;
+      --border: #dde3ea;
+      --text: #1f1f1f;
+      --muted: #5f6368;
+      --primary: #1a73e8;
+      --primary-hover: #1557b0;
+      --primary-soft: #e8f0fe;
+      --ok: #137333;
+      --ok-soft: #e6f4ea;
+      --warn: #b06000;
+      --warn-soft: #fef7e0;
+      --danger: #c5221f;
+      --danger-soft: #fce8e6;
+      --term-bg: #12151a;
+      --term-fg: #d9e2ec;
+      --shadow: 0 1px 3px rgba(0,0,0,.06), 0 6px 20px rgba(0,0,0,.04);
+      --radius: 20px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131314;
+        --surface: #1e1f22;
+        --surface-2: #282a2f;
+        --border: #35373d;
+        --text: #e8eaed;
+        --muted: #9aa0a6;
+        --primary: #8ab4f8;
+        --primary-hover: #aecbfa;
+        --primary-soft: rgba(138,180,248,.16);
+        --ok: #81c995;
+        --ok-soft: rgba(129,201,149,.16);
+        --warn: #fdd663;
+        --warn-soft: rgba(253,214,99,.16);
+        --danger: #f28b82;
+        --danger-soft: rgba(242,139,130,.16);
+        --term-bg: #0c0e12;
+        --term-fg: #d4dce6;
+        --shadow: 0 2px 10px rgba(0,0,0,.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Google Sans", "Roboto", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px 18px 48px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand img {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -.2px;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 14px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.primary { background: var(--primary-soft); color: var(--primary); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+    }
+    .stat {
+      background: var(--surface-2);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .stat .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .stat .val { font-size: 15px; font-weight: 600; word-break: break-all; }
+
+    .slots {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .slot-box {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 15px;
+      background: var(--surface-2);
+    }
+    .slot-box.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+    .slot-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .slot-meta { font-size: 12.5px; color: var(--muted); }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex: 1;
+      min-width: 190px;
+    }
+    .field label { font-size: 12.5px; color: var(--muted); }
+    select, input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    select:focus, input[type="text"]:focus {
+      border-color: var(--primary);
+    }
+
+    .btn {
+      appearance: none;
+      border: none;
+      border-radius: 999px;
+      padding: 10px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform .08s ease, opacity .15s ease, background .15s ease;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    @media (prefers-color-scheme: dark) {
+      .btn-primary { color: #111; }
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-tonal { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-tonal:hover:not(:disabled) { border-color: var(--primary); }
+    .btn-danger { background: var(--danger-soft); color: var(--danger); border: 1px solid transparent; }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); }
+
+    .result-box {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: none;
+    }
+    .result-box.show { display: block; }
+
+    .progress-wrap {
+      margin-top: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      transition: width .25s ease;
+    }
+    .log-box {
+      margin-top: 12px;
+      background: var(--term-bg);
+      color: var(--term-fg);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      max-height: 290px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .tools-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .tool-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .tool-item h3 { margin: 0; font-size: 14.5px; }
+    .tool-item p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+    .install-banner {
+      display: none;
+      align-items: center;
+      gap: 10px;
+    }
+    .install-banner.show { display: inline-flex; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <img src="/icon.svg" alt="平行更新">
+        <div>
+          <h1>平行更新</h1>
+          <p>Lenovo 10e Gen 2 (mrbland) · GitHub Actions A/B 在线更新中心</p>
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnPwaInstall" class="btn btn-tonal install-banner">安装为桌面应用</button>
+        <button id="btnRefresh" class="btn btn-tonal">刷新状态</button>
+      </div>
+    </div>
+
+    <!-- 1. 系统与 A/B 槽位总览 -->
+    <div class="card">
+      <div class="card-title">
+        <span>当前设备状态</span>
+        <span id="lockBadge" class="badge ok">防官方 OTA 锁：检测中</span>
+      </div>
+      <div class="grid">
+        <div class="stat"><div class="label">当前 ChromeOS 版本</div><div class="val" id="stVersion">—</div></div>
+        <div class="stat"><div class="label">Linux 内核</div><div class="val" id="stKernel">—</div></div>
+        <div class="stat"><div class="label">设备 HWID</div><div class="val" id="stHwid">—</div></div>
+        <div class="stat"><div class="label">数据分区可用空间</div><div class="val" id="stSpace">—</div></div>
+      </div>
+      <div id="slotsWrap" class="slots"></div>
+    </div>
+
+    <!-- 2. 平行更新主面板 -->
+    <div class="card">
+      <div class="card-title">
+        <span>平行更新（免 U 盘 A/B 热更新）</span>
+        <span class="badge primary">自动回滚防变砖</span>
+      </div>
+      <div class="row">
+        <div class="field" style="max-width: 190px;">
+          <label for="selChannel">更新通道</label>
+          <select id="selChannel">
+            <option value="STABLE">Stable（稳定版推荐）</option>
+            <option value="BETA">Beta（测试版）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inpMirror">GitHub 下载加速前缀（可选，国内弱网可填）</label>
+          <input id="inpMirror" type="text" placeholder="留空直连，例如 https://gh-proxy.com/">
+        </div>
+      </div>
+      <div class="row" style="margin-top: 14px;">
+        <button id="btnCheck" class="btn btn-primary">检查平行更新</button>
+        <button id="btnInstall" class="btn btn-primary" style="display:none;">下载并安装到备用槽位</button>
+        <button id="btnForceInstall" class="btn btn-tonal" style="display:none;">强制重刷当前版本</button>
+        <button id="btnReboot" class="btn btn-danger" style="display:none;">立即重启进入新系统</button>
+      </div>
+
+      <div id="checkResult" class="result-box"></div>
+      <div class="hint">
+        平行更新会自动把 GitHub Actions 最新构建写入空闲的备用槽位，不清空个人数据、不干扰 Linux 官方 DLC；新系统若启动异常，重启会自动回滚回当前槽位。
+      </div>
+    </div>
+
+    <!-- 3. 实时任务进度与日志 -->
+    <div id="taskCard" class="card" style="display:none;">
+      <div class="card-title">
+        <span id="taskTitle">执行任务</span>
+        <span id="taskBadge" class="badge primary">运行中</span>
+      </div>
+      <div class="row" style="justify-content: space-between; font-size: 13.5px;">
+        <span id="taskStage">准备中...</span>
+        <strong id="taskPct">0%</strong>
+      </div>
+      <div class="progress-wrap"><div id="taskBar" class="progress-bar"></div></div>
+      <div id="logBox" class="log-box"></div>
+    </div>
+
+    <!-- 4. 实用维护工具 -->
+    <div class="card">
+      <div class="card-title">
+        <span>系统维护工具</span>
+        <span class="badge primary">一键操作</span>
+      </div>
+      <div class="tools-grid">
+        <div class="tool-item">
+          <div>
+            <h3>安装 Linux 虚拟机 DLC</h3>
+            <p>临时解除防 OTA 锁、安装 termina-dlc 与 termina-tools-dlc，并在结束或中断时自动恢复保护锁。</p>
+          </div>
+          <button id="btnDlc" class="btn btn-tonal">一键安装 DLC</button>
+        </div>
+        <div class="tool-item">
+          <div>
+            <h3>切换 A/B 启动槽位</h3>
+            <p>手动将下次开机切换至备用槽位（可用于在两个版本间自由来回切换）。</p>
+          </div>
+          <button id="btnSwitch" class="btn btn-tonal">切换备用槽位</button>
+        </div>
+        <div class="tool-item">
+          <div>
+            <h3>修复 PIN 码内部错误</h3>
+            <p>备份并重置 PinWeaver 本地缓存（仅限 Google 密码登录账号使用，修复跨版本 PIN 报错）。</p>
+          </div>
+          <button id="btnFixPin" class="btn btn-danger">重置 PIN 缓存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+    let latestStatus = null;
+    let latestCheck = null;
+    let deferredPrompt = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    async function api(path, method = 'GET', body = null) {
+      const opts = { method, headers: {} };
+      if (method === 'POST') {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.headers['X-CSRF-Token'] = csrfToken;
+        opts.body = JSON.stringify(body || {});
+      }
+      const resp = await fetch(path, opts);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+      return data;
+    }
+
+    function renderSlots(st) {
+      const wrap = $('slotsWrap');
+      if (!st.is_emmc) {
+        wrap.innerHTML = `<div class="slot-box"><div class="slot-head"><span>当前从外接 USB 启动</span><span class="badge warn">${st.cur_root || 'USB'}</span></div><div class="slot-meta">在线 A/B 平行更新仅在安装到内部 eMMC 后可用。请先执行 sh /usr/share/mrbland/install_from_running_usb.sh 安装到 eMMC。</div></div>`;
+        return;
+      }
+      const renderOne = (s) => `
+        <div class="slot-box ${s.active ? 'active' : ''}">
+          <div class="slot-head">
+            <span>槽位 ${s.slot}（${s.version || '未知'}）</span>
+            <span class="badge ${s.active ? 'primary' : 'ok'}">${s.active ? '当前运行' : '备用槽位'}</span>
+          </div>
+          <div class="slot-meta">内核 p${s.kern_part} · 系统 p${s.root_part} · 优先级 P=${s.priority} · 试启动 T=${s.tries} · 成功标记 S=${s.successful}</div>
+        </div>`;
+      wrap.innerHTML = renderOne(st.slot_a) + renderOne(st.slot_b);
+    }
+
+    function renderTask(t) {
+      if (!t || t.status === 'idle') {
+        $('taskCard').style.display = 'none';
+        return;
+      }
+      $('taskCard').style.display = 'block';
+      $('taskTitle').textContent = t.title || '执行任务';
+      $('taskStage').textContent = t.stage || '';
+      $('taskPct').textContent = (t.progress || 0) + '%';
+      $('taskBar').style.width = (t.progress || 0) + '%';
+
+      const badge = $('taskBadge');
+      badge.className = 'badge ' + (t.status === 'running' ? 'primary' : t.status === 'success' ? 'ok' : 'danger');
+      badge.textContent = t.status === 'running' ? '执行中' : t.status === 'success' ? '已完成' : '失败';
+
+      const logBox = $('logBox');
+      logBox.textContent = (t.logs || []).join('\n');
+      logBox.scrollTop = logBox.scrollHeight;
+
+      const busy = t.status === 'running';
+      ['btnCheck', 'btnInstall', 'btnForceInstall', 'btnDlc', 'btnSwitch', 'btnFixPin'].forEach((id) => {
+        $(id).disabled = busy;
+      });
+      $('btnReboot').style.display = t.needs_reboot ? 'inline-flex' : 'none';
+    }
+
+    async function loadStatus(refresh = false) {
+      try {
+        const st = await api('/api/status' + (refresh ? '?refresh=1' : ''));
+        latestStatus = st;
+        $('stVersion').textContent = st.local_tag;
+        $('stKernel').textContent = st.kernel_version || '—';
+        $('stHwid').textContent = st.hwid || '—';
+        $('stSpace').textContent = (st.state_avail_mb / 1024).toFixed(1) + ' GB';
+
+        const lb = $('lockBadge');
+        lb.className = 'badge ' + (st.ota_lock_active ? 'ok' : 'warn');
+        lb.textContent = st.ota_lock_active ? '防官方 OTA 锁：已开启 (99999.9.9)' : '防官方 OTA 锁：未开启';
+
+        if (!$('inpMirror').dataset.edited) {
+          $('selChannel').value = (st.config && st.config.channel) || 'STABLE';
+          $('inpMirror').value = (st.config && st.config.mirror) || '';
+        }
+        renderSlots(st);
+        renderTask(st.task);
+      } catch (e) {
+        alert('获取系统状态失败: ' + e.message);
+      }
+    }
+
+    $('inpMirror').addEventListener('input', () => { $('inpMirror').dataset.edited = '1'; });
+    $('btnRefresh').addEventListener('click', () => loadStatus(true));
+
+    $('btnCheck').addEventListener('click', async () => {
+      const box = $('checkResult');
+      box.className = 'result-box show';
+      box.innerHTML = '正在连接 GitHub Releases 检查最新平行更新...';
+      $('btnCheck').disabled = true;
+      try {
+        const res = await api('/api/check', 'POST', {
+          channel: $('selChannel').value,
+          mirror: $('inpMirror').value.trim()
+        });
+        latestCheck = res;
+        if (!res.has_ota_manifest) {
+          box.innerHTML = `<div><strong>检测到 Release ${res.remote_tag}</strong>，但尚未包含 <code>ota-manifest.json</code>。<a href="${res.release_url}" target="_blank" style="color:var(--primary)">前往查看</a></div>`;
+          $('btnInstall').style.display = 'none';
+          $('btnForceInstall').style.display = 'none';
+          return;
+        }
+        let statusHtml = '';
+        if (res.is_newer) {
+          statusHtml = `<span class="badge ok">发现新版本</span>`;
+          $('btnInstall').style.display = 'inline-flex';
+          $('btnInstall').textContent = `下载并安装 ${res.remote_tag}`;
+          $('btnForceInstall').style.display = 'none';
+        } else if (res.is_same) {
+          statusHtml = `<span class="badge primary">已是最新版本</span>`;
+          $('btnInstall').style.display = 'none';
+          $('btnForceInstall').style.display = 'inline-flex';
+        } else {
+          statusHtml = `<span class="badge warn">当前版本高于云端</span>`;
+          $('btnInstall').style.display = 'none';
+          $('btnForceInstall').style.display = 'inline-flex';
+        }
+        box.innerHTML = `
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <strong>云端版本：${res.remote_tag}（Chrome ${res.remote_chrome_version} · ${res.channel}）</strong>
+            ${statusHtml}
+          </div>
+          <div style="font-size:13px; color:var(--muted);">
+            更新包体积：内核 ${res.kernel_size_mb} MB + RootFS ${res.rootfs_size_mb} MB（zstd 高速解压） ·
+            发布时间：${res.published_at || '—'} ·
+            <a href="${res.release_url}" target="_blank" style="color:var(--primary)">查看 Release 说明</a>
+          </div>`;
+      } catch (e) {
+        box.innerHTML = `<span class="badge danger">检查失败</span> <span style="font-size:13px; margin-left:8px;">${e.message}</span>`;
+      } finally {
+        $('btnCheck').disabled = false;
+      }
+    });
+
+    async function triggerInstall(force) {
+      if (!latestStatus || !latestStatus.is_emmc) {
+        alert('当前未运行在内部 eMMC 上，无法执行 A/B 在线热更新。');
+        return;
+      }
+      const tgt = latestStatus.active_slot === 'A' ? latestStatus.slot_b : latestStatus.slot_a;
+      const msg = `即将把 ${latestCheck ? latestCheck.remote_tag : '最新版本'} 写入备用槽位 ${tgt.slot}（当前内容：${tgt.version}）。\n\n当前槽位 ${latestStatus.active_slot} (${latestStatus.local_tag}) 与个人数据保持不变，新系统异常会自动回滚。\n\n确认开始下载并安装吗？`;
+      if (!confirm(msg)) return;
+      try {
+        await api('/api/install', 'POST', {
+          channel: $('selChannel').value,
+          mirror: $('inpMirror').value.trim(),
+          force
+        });
+      } catch (e) {
+        alert('启动更新失败: ' + e.message);
+      }
+    }
+
+    $('btnInstall').addEventListener('click', () => triggerInstall(false));
+    $('btnForceInstall').addEventListener('click', () => triggerInstall(true));
+
+    $('btnDlc').addEventListener('click', async () => {
+      if (!confirm('将临时解除防 OTA 锁并下载安装 termina-dlc 与 termina-tools-dlc，完成后会自动恢复防 OTA 锁。继续？')) return;
+      try { await api('/api/tools/install-dlc', 'POST'); } catch (e) { alert(e.message); }
+    });
+
+    $('btnSwitch').addEventListener('click', async () => {
+      if (!latestStatus || !latestStatus.is_emmc) {
+        alert('仅在内部 eMMC 运行时支持切换 A/B 槽位。');
+        return;
+      }
+      const tgt = latestStatus.active_slot === 'A' ? latestStatus.slot_b : latestStatus.slot_a;
+      if (!confirm(`确认将下次开机切换至槽位 ${tgt.slot}（${tgt.version}）？`)) return;
+      try { await api('/api/tools/switch-slot', 'POST'); } catch (e) { alert(e.message); }
+    });
+
+    $('btnFixPin').addEventListener('click', async () => {
+      if (!confirm('【重要确认】请确认你的 ChromeOS 账号使用 Google 密码登录（而非纯本地 PIN 加密）。确认备份并重置 PinWeaver 缓存？')) return;
+      try { await api('/api/tools/fix-pin', 'POST'); } catch (e) { alert(e.message); }
+    });
+
+    $('btnReboot').addEventListener('click', async () => {
+      if (!confirm('确认立即重启平板以进入新系统？')) return;
+      try {
+        await api('/api/tools/reboot', 'POST');
+        $('taskStage').textContent = '正在重启平板，请稍候...';
+      } catch (e) { alert(e.message); }
+    });
+
+    // SSE 实时任务进度与日志流
+    function connectSSE() {
+      const es = new EventSource('/api/stream');
+      es.onmessage = (ev) => {
+        try {
+          const t = JSON.parse(ev.data);
+          renderTask(t);
+          if (t.status === 'success') loadStatus(true);
+        } catch {}
+      };
+      es.onerror = () => {
+        es.close();
+        setTimeout(connectSSE, 3000);
+      };
+    }
+
+    // PWA 安装支持
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      $('btnPwaInstall').classList.add('show');
+    });
+    $('btnPwaInstall').addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      $('btnPwaInstall').classList.remove('show');
+    });
+
+    loadStatus(false);
+    connectSSE();
+  </script>
+</body>
+</html>

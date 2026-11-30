@@ -70,13 +70,36 @@ if command -v getfattr >/dev/null 2>&1; then
   echo "      chromeos-firmwareupdate selinux: $(getfattr --only-values -n security.selinux "${TARGET_FW}" 2>/dev/null || echo '(none)')"
 fi
 
-echo "[3/4] 内置 mrbland-update 免 U 盘 A/B 热更新命令与开机自动确认服务..."
+echo "[3/4] 内置 mrbland-update、平行更新界面守护进程与开机自动确认服务..."
 if [ -f "${SCRIPT_DIR}/mrbland-update" ]; then
   cp "${SCRIPT_DIR}/mrbland-update" "${ROOT_MNT}/usr/sbin/mrbland-update"
   chmod 0755 "${ROOT_MNT}/usr/sbin/mrbland-update"
   set_selinux_ref "${TARGET_CFG}" "${ROOT_MNT}/usr/sbin/mrbland-update"
   if command -v getfattr >/dev/null 2>&1; then
     echo "      mrbland-update selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/usr/sbin/mrbland-update" 2>/dev/null || echo '(none)')"
+  fi
+fi
+
+UI_BIN="${UPDATER_UI_BIN:-}"
+if [ -z "${UI_BIN}" ] && [ -f "${SCRIPT_DIR}/../build/mrbland-updater-ui" ]; then
+  UI_BIN="${SCRIPT_DIR}/../build/mrbland-updater-ui"
+fi
+if [ -n "${UI_BIN}" ] && [ -f "${UI_BIN}" ]; then
+  cp "${UI_BIN}" "${ROOT_MNT}/usr/sbin/mrbland-updater-ui"
+  chmod 0755 "${ROOT_MNT}/usr/sbin/mrbland-updater-ui"
+  set_selinux_ref "${TARGET_CFG}" "${ROOT_MNT}/usr/sbin/mrbland-updater-ui"
+  if command -v getfattr >/dev/null 2>&1; then
+    echo "      mrbland-updater-ui selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/usr/sbin/mrbland-updater-ui" 2>/dev/null || echo '(none)')"
+  fi
+  if [ -f "${PATCH_DIR}/mrbland-updater-ui.conf" ] && [ -d "${ROOT_MNT}/etc/init" ]; then
+    cp "${PATCH_DIR}/mrbland-updater-ui.conf" "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf"
+    chmod 0644 "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf"
+    if [ -f "${ROOT_MNT}/etc/init/boot-splash.conf" ]; then
+      set_selinux_ref "${ROOT_MNT}/etc/init/boot-splash.conf" "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf"
+    fi
+    if command -v getfattr >/dev/null 2>&1; then
+      echo "      mrbland-updater-ui.conf selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf" 2>/dev/null || echo '(none)')"
+    fi
   fi
 fi
 
@@ -94,7 +117,7 @@ fi
 echo "[4/4] 预装 /usr/share/mrbland 工具集（eMMC 安装 / Linux DLC 安装 / PIN 修复 / U 盘扩容）..."
 MRBLAND_DIR="${ROOT_MNT}/usr/share/mrbland"
 mkdir -p "${MRBLAND_DIR}/patches"
-for pf in cros_config_setup chromeos-firmwareupdate lsb-release-ota-lock mrbland-mark-good.conf; do
+for pf in cros_config_setup chromeos-firmwareupdate lsb-release-ota-lock mrbland-mark-good.conf mrbland-updater-ui.conf; do
   if [ -f "${PATCH_DIR}/${pf}" ]; then
     cp "${PATCH_DIR}/${pf}" "${MRBLAND_DIR}/patches/${pf}"
   fi

@@ -1,11 +1,18 @@
 * text=auto eol=lf
 *.sh text eol=lf
 *.py text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.svg text eol=lf
+*.webmanifest text eol=lf
 *.md text eol=lf
 *.dts text eol=lf
 *.yml text eol=lf
 *.conf text eol=lf
 patches/* text eol=lf
 scripts/mrbland-update text eol=lf
+*.png binary
 *.dtb binary
 *.img binary

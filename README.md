@@ -5,7 +5,7 @@
 
 本项目为 **Lenovo 10e Chromebook Gen 2 工程机（板级代号 `mrbland`）** 提供**持续跟进 Google 官方最新 ChromeOS（R158 及后续 R159、R160+ 等新版本）** 的全自动适配方案，包含：
 - **GitHub Actions 自动追踪与发布**：每周自动检测 Google 官方 `strongbad` 最新 Stable 恢复镜像，自动完成 DTB 动态修补、vboot2 签名、RootFS 补丁、防 OTA 锁预置，并同步发布**首次刷机完整镜像**与**免 U 盘在线 OTA 更新包**；
-- **内置免 U 盘 A/B 热更新（`mrbland-update`）**：首次安装到内部 eMMC 后，以后升级只需在平板终端执行一行 `sudo mrbland-update` 即可自动对接本仓库 Releases 完成 A/B 双槽位无缝更新（不清空个人数据、启动异常自动回滚、不破坏 Linux DLC）；
+- **内置图形化「平行更新」桌面应用 + 命令行热更新**：首次安装到内部 eMMC 后，直接在平板 Chrome 打开 `http://127.0.0.1:13580`（可一键安装为独立窗口 PWA 应用），全程触屏点选即可检查更新、下载校验、写入备用槽位并重启（不清空个人数据、启动异常自动回滚、不破坏 Linux DLC）；也支持终端一行 `sudo mrbland-update`；
 - **零隐私、全补丁、免折腾**：直接下载 Release 镜像写盘即可 `Ctrl + U` 启动，并内置一键无损刷入内部 eMMC A 槽位、一键装 Linux 虚拟机 DLC、一键修 PIN 码同步工具；
 - **完整可复现源码**：提供纯 Python 构建脚本与明文补丁，方便自行构建或二次定制。
 
@@ -94,7 +94,12 @@ mrbland-chromeos-r158/
 │   ├── cros_config_setup                  # 设备配置安全回退脚本
 │   ├── chromeos-firmwareupdate            # 固件更新禁用保护脚本
 │   ├── lsb-release-ota-lock               # 防 OTA 锁配置模板
-│   └── mrbland-mark-good.conf             # A/B 热更新开机自检自动确认 Upstart 服务
+│   ├── mrbland-mark-good.conf             # A/B 热更新开机自检自动确认 Upstart 服务
+│   └── mrbland-updater-ui.conf            # 平行更新本机 Web 界面开机自启 Upstart 服务
+├── updater-ui/                            # Go 零依赖「平行更新」图形界面源码（CI 自动交叉编译 ARM64）
+│   ├── go.mod
+│   ├── main.go                            # 仅监听 127.0.0.1:13580，带 Host/Origin/CSRF 保护与 SSE 日志流
+│   └── web/                               # Material You 风格前端界面与 PWA 应用清单/图标
 └── scripts/                               # 构建、打包与平板内置一键修复/热更新脚本
     ├── build_mrbland_kernel.py            # 从官方 strongbad 恢复包一键构建内核与 DTB
     ├── build_release_image.sh             # Linux 全自动打包 USB 完整镜像与 zstd OTA 包（CI 使用）
@@ -223,11 +228,19 @@ reboot
 
 ---
 
-## 7. 免 U 盘一键在线热更新（`mrbland-update`）
+## 7. 图形化「平行更新」应用与命令行免 U 盘热更新
 
-首次安装本仓库系统到内部 eMMC 后，以后 Google 发布新版 ChromeOS（R159、R160+），**不再需要重新制作 U 盘**。本镜像已在 `/usr/sbin/mrbland-update` 内置完整的免 U 盘 A/B 在线更新器，直接对接本仓库的 GitHub Releases：
+首次安装本仓库系统到内部 eMMC 后，以后 Google 发布新版 ChromeOS（R159、R160+），**完全不需要重新制作 U 盘、不需要切 VT2、也不需要外接键盘**。镜像已同时内置**图形化「平行更新」桌面应用**与**命令行 `mrbland-update`**，均直接对接本仓库的 GitHub Releases：
 
-### 常用命令（在平板 VT2 终端或 SSH 中运行）
+### 方式一：图形化「平行更新」界面（推荐，全程触屏点击）
+1. 在平板 Chrome 浏览器打开：**`http://127.0.0.1:13580`**（服务由系统 Upstart 开机自启，仅监听本机回环地址，带 `Host` / `Origin` / `CSRF` 防护，外部网络不可访问）。
+2. 点击页面右上角 **「安装为桌面应用」**（或地址栏右侧的安装图标），即可作为 ChromeOS 独立窗口 PWA 应用固定到应用启动器与底部任务栏。
+3. 在界面中可直接操作：
+   - **查看状态**：实时显示当前 ChromeOS 版本、Linux 内核、A/B 槽位各自的版本与启动属性、防官方 OTA 锁状态、数据分区剩余空间；
+   - **检查并安装平行更新**：可选 `Stable / Beta` 通道、可填国内 GitHub 加速前缀（如 `https://gh-proxy.com/`），点击安装后页面实时展示下载进度条、SHA256 校验与写入日志，完成后点击 **「立即重启进入新系统」** 即可；
+   - **系统维护工具卡片**：内置一键安装 Linux 虚拟机 DLC、一键手动切换 A/B 启动槽位、一键修复 PIN 码内部错误。
+
+### 方式二：命令行热更新（SSH / VT2）
 ```sh
 # 1. 仅检查 GitHub Releases 是否有新版本（只读，不修改磁盘）
 sudo mrbland-update --check

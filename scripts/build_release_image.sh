@@ -131,8 +131,17 @@ dd if="${KERN_IMG}" of="${LOOP_DEV}p2" bs=4M conv=fsync status=none
 dd if=/dev/zero of="${LOOP_DEV}p4" bs=4M status=none || true
 dd if="${KERN_IMG}" of="${LOOP_DEV}p4" bs=4M conv=fsync status=none
 
-# 5. 挂载 ROOT-A (p3) 打入全部 mrbland 补丁、mrbland-update 与实用工具集
-echo "[5/8] 正在为 ROOT-A (p3) 打入安全与硬件配置补丁..."
+# 5. 挂载 ROOT-A (p3) 打入全部 mrbland 补丁、mrbland-update、平行更新 UI 与实用工具集
+echo "[5/8] 正在编译 ARM64 平行更新界面并为 ROOT-A (p3) 打入安全与硬件配置补丁..."
+UI_BIN_PATH="${WORK_DIR}/mrbland-updater-ui"
+if [ -d "${REPO_ROOT}/updater-ui" ] && command -v go >/dev/null 2>&1; then
+  (
+    cd "${REPO_ROOT}/updater-ui"
+    GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "${UI_BIN_PATH}" .
+  )
+  ls -lh "${UI_BIN_PATH}"
+fi
+
 RO_BYTE="$(dd if="${LOOP_DEV}p3" bs=1 skip=$((0x464 + 3)) count=1 status=none | od -An -tx1 | tr -d ' \n')"
 echo "      ROOT-A 原 ro_compat 高字节 (0x467): 0x${RO_BYTE}"
 if [ "${RO_BYTE}" = "ff" ]; then
@@ -143,12 +152,14 @@ e2fsck -f -y "${LOOP_DEV}p3" || true
 mkdir -p "${ROOT_MNT}"
 mount -o rw "${LOOP_DEV}p3" "${ROOT_MNT}"
 
-sh "${SCRIPT_DIR}/patch_rootfs.sh" "${ROOT_MNT}"
+UPDATER_UI_BIN="${UI_BIN_PATH}" sh "${SCRIPT_DIR}/patch_rootfs.sh" "${ROOT_MNT}"
 
 # 二次核对关键补丁与内置工具
 grep -q 'CONFIG_INDEX=6' "${ROOT_MNT}/usr/sbin/cros_config_setup"
 grep -q 'MRBLAND SAFETY' "${ROOT_MNT}/usr/sbin/chromeos-firmwareupdate"
 test -x "${ROOT_MNT}/usr/sbin/mrbland-update"
+test -x "${ROOT_MNT}/usr/sbin/mrbland-updater-ui"
+test -f "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf"
 test -f "${ROOT_MNT}/etc/init/mrbland-mark-good.conf"
 test -x "${ROOT_MNT}/usr/share/mrbland/install_from_running_usb.sh"
 test -x "${ROOT_MNT}/usr/share/mrbland/install_linux_dlc.sh"
