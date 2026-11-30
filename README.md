@@ -1,7 +1,7 @@
 # Lenovo 10e Chromebook Gen 2 (`mrbland`) — ChromeOS 持续更新方案
 
 [![Latest Release](https://img.shields.io/github/v/release/xgone/mrbland-chromeos-r158?label=Latest%20Release)](https://github.com/xgone/mrbland-chromeos-r158/releases/latest)
-[![Build Status](https://img.shields.io/github/actions/workflows/build-release.yml/badge.svg?branch=main)](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/xgone/mrbland-chromeos-r158/build-release.yml?branch=main&label=Build)](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml)
 
 为 **Lenovo 10e Chromebook Gen 2 工程机（`mrbland` / SC7180）** 自动追踪 Google 官方最新 `strongbad` ChromeOS（R158+），动态注入专属设备树并完成 vboot2 签名与安全补丁。**原厂 R105 无需电脑、无需 U 盘，一行命令即可在线 A/B 升级**，升级后开机自动内置 **「平行更新」** 桌面应用，后续更新全程触屏完成。
 
