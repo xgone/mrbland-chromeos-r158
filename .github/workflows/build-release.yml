@@ -171,7 +171,7 @@ jobs:
             - \`/usr/sbin/cros_config_setup\`：修复 \`crosid\` 返回 \`unknown\` 导致的黑屏与音频/配置异常（自动回退到 \`CONFIG_INDEX=6\`）；
             - \`/usr/sbin/chromeos-firmwareupdate\`：安全禁用，严防误刷 \`wormdingler\` BIOS/EC 变砖。
           - **全新 2 GB \`STATE\` 分区**（标准 ChromeOS ext4 特性）并预置防 OTA 锁（\`/etc/lsb-release\` -> \`CHROMEOS_RELEASE_VERSION=99999.9.9\`），避免首次开机 \`self_repair\` 卡顿或后台静默 OTA 覆盖内核。
-          - **图形化「平行更新」桌面应用（新增）**：系统内置零依赖 ARM64 守护进程（\`mrbland-updater-ui\`，开机自启，仅监听本机 \`http://127.0.0.1:13580\`，支持安装为 ChromeOS 独立窗口 PWA 应用），可全程触屏操作：
+          - **开机自带「平行更新」桌面应用（已通过 ChromeOS 原生预装 Web 应用机制自动安装）**：无需输入地址、无需手动安装 PWA，登录系统后应用启动器里直接出现 **「平行更新」** 图标（后台 \`mrbland-updater-ui\` 仅监听本机 \`127.0.0.1:13580\`），全程触屏即可：
             - 查看当前版本、A/B 双槽位状态、防 OTA 锁状态；
             - 一键检查并安装最新平行更新（实时进度条与日志流、可选国内加速镜像与 Beta 通道、完成后一键重启）；
             - 附带一键安装 Linux 虚拟机 DLC、切换 A/B 启动槽位、修复 PIN 码同步工具。

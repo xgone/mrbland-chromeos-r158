@@ -101,6 +101,25 @@ if [ -n "${UI_BIN}" ] && [ -f "${UI_BIN}" ]; then
       echo "      mrbland-updater-ui.conf selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf" 2>/dev/null || echo '(none)')"
     fi
   fi
+
+  # 预装 ChromeOS 原生 Web 应用（离线清单），开机自动出现在桌面应用启动器，无需用户输入地址或手动装 PWA
+  WEB_APPS_DIR="${ROOT_MNT}/usr/share/google-chrome/extensions/web_apps"
+  ICON_SRC="${SCRIPT_DIR}/../updater-ui/web/icon-192.png"
+  if [ ! -f "${ICON_SRC}" ] && [ -f "${PATCH_DIR}/mrbland_parallel_updater.png" ]; then
+    ICON_SRC="${PATCH_DIR}/mrbland_parallel_updater.png"
+  fi
+  if [ -d "${WEB_APPS_DIR}" ] && [ -f "${PATCH_DIR}/mrbland_parallel_updater.json" ] && [ -f "${ICON_SRC}" ]; then
+    cp "${PATCH_DIR}/mrbland_parallel_updater.json" "${WEB_APPS_DIR}/mrbland_parallel_updater.json"
+    cp "${ICON_SRC}" "${WEB_APPS_DIR}/mrbland_parallel_updater.png"
+    chmod 0644 "${WEB_APPS_DIR}/mrbland_parallel_updater.json" "${WEB_APPS_DIR}/mrbland_parallel_updater.png"
+    if [ -f "${WEB_APPS_DIR}/keep.json" ]; then
+      set_selinux_ref "${WEB_APPS_DIR}/keep.json" "${WEB_APPS_DIR}/mrbland_parallel_updater.json"
+      set_selinux_ref "${WEB_APPS_DIR}/keep.json" "${WEB_APPS_DIR}/mrbland_parallel_updater.png"
+    fi
+    if command -v getfattr >/dev/null 2>&1; then
+      echo "      preinstalled web_app selinux: $(getfattr --only-values -n security.selinux "${WEB_APPS_DIR}/mrbland_parallel_updater.json" 2>/dev/null || echo '(none)')"
+    fi
+  fi
 fi
 
 if [ -f "${PATCH_DIR}/mrbland-mark-good.conf" ] && [ -d "${ROOT_MNT}/etc/init" ]; then
