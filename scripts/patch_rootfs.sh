@@ -1,6 +1,7 @@
 #!/bin/sh
 # 对已挂载的 ChromeOS ROOT 分区打入 mrbland 必需的安全与硬件配置补丁
-# 同时完整保留原文件的 SELinux security.selinux 扩展属性（兼容 Ubuntu CI 与 ChromeOS 本机执行）
+# 同时内置 /usr/sbin/mrbland-update 在线热更新命令、/etc/init/mrbland-mark-good.conf 自动确认服务
+# 以及 /usr/share/mrbland 工具集，并完整保留 SELinux security.selinux 扩展属性
 #
 # 用法：sudo sh scripts/patch_rootfs.sh <ROOT挂载目录>
 # 示例：sudo sh scripts/patch_rootfs.sh /mnt/target_root
@@ -29,7 +30,24 @@ if [ ! -d "${ROOT_MNT}/usr/sbin" ] || [ ! -f "${ROOT_MNT}/etc/lsb-release" ]; th
   exit 1
 fi
 
-echo "[1/3] 写入 cros_config_setup 补丁（crosid 未知时安全回退到 CONFIG_INDEX=6 / wormdingler）..."
+set_selinux_ref() {
+  ref="$1"
+  target="$2"
+  if command -v getfattr >/dev/null 2>&1 && command -v setfattr >/dev/null 2>&1; then
+    ctx="$(getfattr --only-values -n security.selinux "${ref}" 2>/dev/null || true)"
+    if [ -n "${ctx}" ]; then
+      if [ -d "${target}" ]; then
+        find "${target}" -exec setfattr -n security.selinux -v "${ctx}" {} + 2>/dev/null || true
+      else
+        setfattr -n security.selinux -v "${ctx}" "${target}" 2>/dev/null || true
+      fi
+    fi
+  elif command -v chcon >/dev/null 2>&1; then
+    chcon -R --reference="${ref}" "${target}" 2>/dev/null || true
+  fi
+}
+
+echo "[1/4] 写入 cros_config_setup 补丁（crosid 未知时安全回退到 CONFIG_INDEX=6 / wormdingler）..."
 TARGET_CFG="${ROOT_MNT}/usr/sbin/cros_config_setup"
 if [ -f "${TARGET_CFG}" ] && [ ! -f "${TARGET_CFG}.orig" ]; then
   cp -a "${TARGET_CFG}" "${TARGET_CFG}.orig"
@@ -41,7 +59,7 @@ if command -v getfattr >/dev/null 2>&1; then
   echo "      cros_config_setup selinux: $(getfattr --only-values -n security.selinux "${TARGET_CFG}" 2>/dev/null || echo '(none)')"
 fi
 
-echo "[2/3] 禁用 chromeos-firmwareupdate（严防误刷 wormdingler BIOS/EC 导致 mrbland 变砖）..."
+echo "[2/4] 禁用 chromeos-firmwareupdate（严防误刷 wormdingler BIOS/EC 导致 mrbland 变砖）..."
 TARGET_FW="${ROOT_MNT}/usr/sbin/chromeos-firmwareupdate"
 if [ -f "${TARGET_FW}" ] && [ ! -f "${TARGET_FW}.disabled" ]; then
   cp -a "${TARGET_FW}" "${TARGET_FW}.disabled"
@@ -52,30 +70,47 @@ if command -v getfattr >/dev/null 2>&1; then
   echo "      chromeos-firmwareupdate selinux: $(getfattr --only-values -n security.selinux "${TARGET_FW}" 2>/dev/null || echo '(none)')"
 fi
 
-echo "[3/3] 预装 /usr/share/mrbland 工具集（eMMC 安装 / Linux DLC 安装 / PIN 修复 / U 盘扩容）..."
+echo "[3/4] 内置 mrbland-update 免 U 盘 A/B 热更新命令与开机自动确认服务..."
+if [ -f "${SCRIPT_DIR}/mrbland-update" ]; then
+  cp "${SCRIPT_DIR}/mrbland-update" "${ROOT_MNT}/usr/sbin/mrbland-update"
+  chmod 0755 "${ROOT_MNT}/usr/sbin/mrbland-update"
+  set_selinux_ref "${TARGET_CFG}" "${ROOT_MNT}/usr/sbin/mrbland-update"
+  if command -v getfattr >/dev/null 2>&1; then
+    echo "      mrbland-update selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/usr/sbin/mrbland-update" 2>/dev/null || echo '(none)')"
+  fi
+fi
+
+if [ -f "${PATCH_DIR}/mrbland-mark-good.conf" ] && [ -d "${ROOT_MNT}/etc/init" ]; then
+  cp "${PATCH_DIR}/mrbland-mark-good.conf" "${ROOT_MNT}/etc/init/mrbland-mark-good.conf"
+  chmod 0644 "${ROOT_MNT}/etc/init/mrbland-mark-good.conf"
+  if [ -f "${ROOT_MNT}/etc/init/boot-splash.conf" ]; then
+    set_selinux_ref "${ROOT_MNT}/etc/init/boot-splash.conf" "${ROOT_MNT}/etc/init/mrbland-mark-good.conf"
+  fi
+  if command -v getfattr >/dev/null 2>&1; then
+    echo "      mrbland-mark-good.conf selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/etc/init/mrbland-mark-good.conf" 2>/dev/null || echo '(none)')"
+  fi
+fi
+
+echo "[4/4] 预装 /usr/share/mrbland 工具集（eMMC 安装 / Linux DLC 安装 / PIN 修复 / U 盘扩容）..."
 MRBLAND_DIR="${ROOT_MNT}/usr/share/mrbland"
 mkdir -p "${MRBLAND_DIR}/patches"
-cp "${PATCH_DIR}/cros_config_setup" "${MRBLAND_DIR}/patches/"
-cp "${PATCH_DIR}/chromeos-firmwareupdate" "${MRBLAND_DIR}/patches/"
-cp "${PATCH_DIR}/lsb-release-ota-lock" "${MRBLAND_DIR}/patches/"
+for pf in cros_config_setup chromeos-firmwareupdate lsb-release-ota-lock mrbland-mark-good.conf; do
+  if [ -f "${PATCH_DIR}/${pf}" ]; then
+    cp "${PATCH_DIR}/${pf}" "${MRBLAND_DIR}/patches/${pf}"
+  fi
+done
 
-for s in patch_rootfs.sh install_to_emmc_slot_a.sh install_from_running_usb.sh install_linux_dlc.sh fix_pin_sync.sh expand_usb_state.sh; do
+for s in patch_rootfs.sh install_to_emmc_slot_a.sh install_from_running_usb.sh install_linux_dlc.sh fix_pin_sync.sh expand_usb_state.sh mrbland-update; do
   if [ -f "${SCRIPT_DIR}/${s}" ]; then
     cp "${SCRIPT_DIR}/${s}" "${MRBLAND_DIR}/${s}"
     chmod 0755 "${MRBLAND_DIR}/${s}"
   fi
 done
 
-# 为新增目录与脚本设置与 /usr/share 一致的 security.selinux xattr（如 u:object_r:cros_system_file:s0）
-if command -v getfattr >/dev/null 2>&1 && command -v setfattr >/dev/null 2>&1; then
-  SYS_CTX="$(getfattr --only-values -n security.selinux "${ROOT_MNT}/usr/share" 2>/dev/null || true)"
-  if [ -n "${SYS_CTX}" ]; then
-    find "${MRBLAND_DIR}" -exec setfattr -n security.selinux -v "${SYS_CTX}" {} + 2>/dev/null || true
-    echo "      /usr/share/mrbland selinux: ${SYS_CTX}"
-  fi
-elif command -v chcon >/dev/null 2>&1; then
-  chcon -R --reference="${ROOT_MNT}/usr/share" "${MRBLAND_DIR}" 2>/dev/null || true
+set_selinux_ref "${ROOT_MNT}/usr/share" "${MRBLAND_DIR}"
+if command -v getfattr >/dev/null 2>&1; then
+  echo "      /usr/share/mrbland selinux: $(getfattr --only-values -n security.selinux "${MRBLAND_DIR}" 2>/dev/null || echo '(none)')"
 fi
 
 sync
-echo "RootFS 补丁与工具集写入完成！"
+echo "RootFS 补丁、mrbland-update 与工具集写入完成！"

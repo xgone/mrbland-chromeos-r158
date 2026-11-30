@@ -107,7 +107,7 @@ jobs:
         if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cgpt gdisk e2fsprogs attr xz-utils unzip python3-venv
+          sudo apt-get install -y cgpt gdisk e2fsprogs attr xz-utils zstd unzip python3-venv
           python3 -m venv /tmp/mrbland-venv
           /tmp/mrbland-venv/bin/pip install --upgrade pip
           /tmp/mrbland-venv/bin/pip install -r requirements.txt
@@ -123,7 +123,7 @@ jobs:
             echo "正在校验官方 ZIP/内部 BIN 完整性（压缩包已完整下载）..."
           fi
 
-      - name: Build patched mrbland USB image, kernel, and DTB
+      - name: Build patched mrbland USB image, OTA package, kernel, and DTB
         if: steps.exists.outputs.exists == 'false' || env.FORCE_BUILD == 'true'
         run: |
           sudo env "PATH=/tmp/mrbland-venv/bin:${PATH}" \
@@ -131,6 +131,8 @@ jobs:
               --zip /tmp/mrbland-dl/strongbad_recovery.bin.zip \
               --version "${{ steps.check.outputs.os_version }}" \
               --milestone "${{ steps.check.outputs.milestone }}" \
+              --chrome-version "${{ steps.check.outputs.chrome_version }}" \
+              --channel "${{ env.TARGET_CHANNEL }}" \
               --work /tmp/mrbland-work \
               --out /tmp/mrbland-release
           sudo chown -R "$(id -u):$(id -g)" /tmp/mrbland-release
@@ -168,6 +170,9 @@ jobs:
             - \`/usr/sbin/cros_config_setup\`：修复 \`crosid\` 返回 \`unknown\` 导致的黑屏与音频/配置异常（自动回退到 \`CONFIG_INDEX=6\`）；
             - \`/usr/sbin/chromeos-firmwareupdate\`：安全禁用，严防误刷 \`wormdingler\` BIOS/EC 变砖。
           - **全新 2 GB \`STATE\` 分区**（标准 ChromeOS ext4 特性）并预置防 OTA 锁（\`/etc/lsb-release\` -> \`CHROMEOS_RELEASE_VERSION=99999.9.9\`），避免首次开机 \`self_repair\` 卡顿或后台静默 OTA 覆盖内核。
+          - **免 U 盘在线 A/B 热更新（新增）**：镜像内已内置 \`/usr/sbin/mrbland-update\` 与开机自动确认服务 \`mrbland-mark-good\`。已刷入内部 eMMC 的用户以后升级无需 U 盘，直接执行：
+            - \`sudo mrbland-update --check\` — 检查最新版本
+            - \`sudo mrbland-update\` — 自动从本仓库 Release 下载校验并写入备用槽位，启动异常自动回滚，个人数据完全保留
           - **镜像内 \`/usr/share/mrbland/\` 已内置全套一键工具**：
             - \`sh /usr/share/mrbland/install_from_running_usb.sh\` — 从 U 盘一键无损安装到内部 eMMC A 槽位（完整保留 B 槽位原版系统）
             - \`sh /usr/share/mrbland/install_linux_dlc.sh\` — 一键临时解锁安装 Linux 开发环境所需的 \`termina-dlc\` / \`termina-tools-dlc\` 并自动恢复防 OTA 锁
@@ -175,10 +180,12 @@ jobs:
             - \`sh /usr/share/mrbland/expand_usb_state.sh\` — 如长期从大容量 U 盘运行，一键将 \`STATE\` 扩容至整盘
 
           ### 快速上手
-          1. 下载 \`mrbland_chromeos_${TAG}_usb.img.xz\`，解压后用 Rufus / BalenaEtcher 写入 U 盘（>= 8 GB）。
-          2. 在已开启开发者模式的 \`mrbland\` 平板中确保已执行 \`crossystem dev_boot_usb=1 dev_boot_signed_only=0\`。
-          3. 插上 U 盘重启，在启动界面按 **\`Ctrl + U\`** 即可直接进入全新 ChromeOS R${MS}。
-          4. 测试无误后，按 \`Ctrl + Alt + F2\` 登录 \`root\`，执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\` 即可无损安装到内部 eMMC A 槽位（完整保留原版 B 槽位）。
+          - **已安装本仓库系统（免 U 盘在线升级）**：打开 VT2 / SSH，直接执行 \`sudo mrbland-update\`（国内可加 \`--mirror https://gh-proxy.com/\` 等加速前缀），完成后重启即可。
+          - **首次安装（U 盘刷机）**：
+            1. 下载 \`mrbland_chromeos_${TAG}_usb.img.xz\`，解压后用 Rufus / BalenaEtcher 写入 U 盘（>= 8 GB）。
+            2. 在已开启开发者模式的 \`mrbland\` 平板中确保已执行 \`crossystem dev_boot_usb=1 dev_boot_signed_only=0\`。
+            3. 插上 U 盘重启，在启动界面按 **\`Ctrl + U\`** 即可直接进入全新 ChromeOS R${MS}。
+            4. 测试无误后，按 \`Ctrl + Alt + F2\` 登录 \`root\`，执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\` 即可无损安装到内部 eMMC A 槽位（完整保留原版 B 槽位）。
 
           ### SHA256 校验值
           \`\`\`text

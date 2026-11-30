@@ -1,0 +1,342 @@
+#!/bin/bash
+# Lenovo 10e Chromebook Gen 2 (mrbland) — 免 U 盘 A/B 双槽位在线热更新工具
+# 自动对接 GitHub Actions 发布的 Release (ota-manifest.json)，无需 U 盘、无需电脑、不清空个人数据。
+#
+# 用法：
+#   sudo mrbland-update [选项]
+#
+# 常用选项：
+#   --check               仅检查是否有新版本（不修改磁盘）
+#   --beta                包含 Beta 预发布通道
+#   --tag <TAG>           指定安装/回退到某个 Release 标签（例如 R158-16868.24.0）
+#   --mirror <PREFIX>     为 GitHub 下载链接添加加速前缀（例如 https://gh-proxy.com/）
+#   --repo <owner/repo>   自定义 GitHub 仓库（默认 xgone/mrbland-chromeos-r158）
+#   --force               即使本地已是最新版本也强制重刷
+#   --yes                 跳过交互确认
+#   -h, --help            显示帮助
+
+set -euo pipefail
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
+
+REPO="xgone/mrbland-chromeos-r158"
+CHECK_ONLY=0
+INCLUDE_BETA=0
+TARGET_TAG=""
+MIRROR_PREFIX=""
+FORCE_UPDATE=0
+ASSUME_YES=0
+
+usage() {
+  cat << 'EOF'
+用法: sudo mrbland-update [选项]
+
+选项:
+  --check               仅检查 GitHub Release 最新版本，不执行刷写
+  --beta                检查包含 Beta 预发布通道的最新版本
+  --tag <TAG>           指定安装或回退到指定 Release 标签（如 R158-16868.24.0）
+  --mirror <PREFIX>     为 GitHub 文件下载添加镜像加速前缀（如 https://gh-proxy.com/）
+  --repo <owner/repo>   指定更新源仓库（默认: xgone/mrbland-chromeos-r158）
+  --force               即使当前已是同一版本也强制重新写入备用槽位
+  --yes                 跳过刷写前的交互确认
+  -h, --help            显示本帮助信息
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check) CHECK_ONLY=1; shift ;;
+    --beta) INCLUDE_BETA=1; shift ;;
+    --tag) TARGET_TAG="$2"; shift 2 ;;
+    --mirror) MIRROR_PREFIX="$2"; shift 2 ;;
+    --repo) REPO="$2"; shift 2 ;;
+    --force) FORCE_UPDATE=1; shift ;;
+    --yes|-y) ASSUME_YES=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "错误: 未知参数: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+for bin in curl jq zstd sha256sum cgpt rootdev dd mount umount; do
+  if ! command -v "${bin}" >/dev/null 2>&1; then
+    echo "错误: 缺少系统命令 ${bin}" >&2
+    exit 1
+  fi
+done
+
+# 规范化镜像加速前缀
+apply_mirror() {
+  local url="$1"
+  if [ -z "${MIRROR_PREFIX}" ]; then
+    printf '%s' "${url}"
+  else
+    local prefix="${MIRROR_PREFIX%/}/"
+    printf '%s%s' "${prefix}" "${url}"
+  fi
+}
+
+# 读取当前系统真实版本（来自 /etc/lsb-release，不受 /mnt/stateful_partition 防 OTA 锁伪装影响）
+LOCAL_OS_VER="$(grep -E '^CHROMEOS_RELEASE_VERSION=' /etc/lsb-release | cut -d= -f2 | tr -d '\r\n' || echo '0.0.0')"
+LOCAL_MILESTONE="$(grep -E '^CHROMEOS_RELEASE_CHROME_MILESTONE=' /etc/lsb-release | cut -d= -f2 | tr -d '\r\n' || echo '0')"
+LOCAL_TAG="R${LOCAL_MILESTONE}-${LOCAL_OS_VER}"
+
+echo "============================================================"
+echo "  mrbland ChromeOS 在线 A/B 热更新工具"
+echo "============================================================"
+echo "当前系统版本: ${LOCAL_TAG} (OS ${LOCAL_OS_VER})"
+echo "更新源仓库:   https://github.com/${REPO}"
+
+# 1. 查询 GitHub Releases 获取目标版本信息
+API_BASE="https://api.github.com/repos/${REPO}"
+REL_JSON=""
+if [ -n "${TARGET_TAG}" ]; then
+  API_URL="${API_BASE}/releases/tags/${TARGET_TAG}"
+  echo "正在查询指定版本: ${TARGET_TAG} ..."
+  REL_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: mrbland-update" "${API_URL}")"
+elif [ "${INCLUDE_BETA}" -eq 1 ]; then
+  API_URL="${API_BASE}/releases?per_page=10"
+  echo "正在检查最新版本（含 Beta 通道）..."
+  REL_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: mrbland-update" "${API_URL}" | jq '.[0]')"
+else
+  API_URL="${API_BASE}/releases/latest"
+  echo "正在检查最新稳定版 (STABLE) ..."
+  REL_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: mrbland-update" "${API_URL}")"
+fi
+
+REMOTE_TAG="$(printf '%s' "${REL_JSON}" | jq -r '.tag_name // empty')"
+if [ -z "${REMOTE_TAG}" ]; then
+  echo "错误: 未能从 GitHub 获取到有效的 Release 版本。" >&2
+  exit 1
+fi
+
+MANIFEST_URL="$(printf '%s' "${REL_JSON}" | jq -r '.assets[] | select(.name == "ota-manifest.json") | .browser_download_url' | head -n 1)"
+if [ -z "${MANIFEST_URL}" ]; then
+  echo "错误: Release ${REMOTE_TAG} 不包含 ota-manifest.json（可能为早期仅含 USB 镜像的版本）。" >&2
+  echo "请等待流水线重新构建或访问 https://github.com/${REPO}/releases 查看。" >&2
+  exit 1
+fi
+
+MANIFEST_JSON="$(curl -fsSL -H "User-Agent: mrbland-update" "$(apply_mirror "${MANIFEST_URL}")")"
+REMOTE_OS_VER="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.os_version')"
+REMOTE_CHROME_VER="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.chrome_version')"
+REMOTE_CHANNEL="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.channel')"
+KERN_FILE="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.kernel.filename')"
+KERN_SHA256="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.kernel.sha256')"
+KERN_SIZE="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.kernel.size')"
+ROOT_FILE="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.rootfs.filename')"
+ROOT_ZST_SHA256="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.rootfs.compressed_sha256')"
+ROOT_ZST_SIZE="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.rootfs.compressed_size')"
+ROOT_RAW_SIZE="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.rootfs.raw_size')"
+
+KERN_URL="$(printf '%s' "${REL_JSON}" | jq -r --arg f "${KERN_FILE}" '.assets[] | select(.name == $f) | .browser_download_url' | head -n 1)"
+ROOT_URL="$(printf '%s' "${REL_JSON}" | jq -r --arg f "${ROOT_FILE}" '.assets[] | select(.name == $f) | .browser_download_url' | head -n 1)"
+
+if [ -z "${KERN_URL}" ] || [ -z "${ROOT_URL}" ]; then
+  echo "错误: Release ${REMOTE_TAG} 缺少内核或 OTA RootFS 附件。" >&2
+  exit 1
+fi
+
+echo "云端最新版本: ${REMOTE_TAG} (Chrome ${REMOTE_CHROME_VER}, 通道: ${REMOTE_CHANNEL})"
+echo "下载大小:     内核 $((KERN_SIZE / 1024 / 1024)) MB + RootFS $((ROOT_ZST_SIZE / 1024 / 1024)) MB"
+
+# 版本比较：通过 sort -V 比较版本号
+IS_NEWER=0
+if [ "${REMOTE_OS_VER}" != "${LOCAL_OS_VER}" ]; then
+  HIGHEST="$(printf '%s\n%s\n' "${LOCAL_OS_VER}" "${REMOTE_OS_VER}" | sort -V | tail -n 1)"
+  if [ "${HIGHEST}" = "${REMOTE_OS_VER}" ]; then
+    IS_NEWER=1
+  fi
+fi
+
+if [ "${CHECK_ONLY}" -eq 1 ]; then
+  if [ "${IS_NEWER}" -eq 1 ]; then
+    echo "状态: 发现新版本 ${REMOTE_TAG}！可执行 sudo mrbland-update 进行在线更新。"
+  elif [ "${REMOTE_OS_VER}" = "${LOCAL_OS_VER}" ]; then
+    echo "状态: 当前已是最新版本 (${LOCAL_TAG})。"
+  else
+    echo "状态: 当前版本 (${LOCAL_TAG}) 高于云端目标 (${REMOTE_TAG})。"
+  fi
+  exit 0
+fi
+
+if [ "${REMOTE_OS_VER}" = "${LOCAL_OS_VER}" ] && [ "${FORCE_UPDATE}" -eq 0 ] && [ -z "${TARGET_TAG}" ]; then
+  echo "当前已是最新版本 (${LOCAL_TAG})，无需更新。（如需强制重刷请加 --force）"
+  exit 0
+fi
+
+# 2. 权限、硬件与 A/B 槽位安全检查
+if [ "$(id -u)" -ne 0 ]; then
+  echo "错误: 执行更新需要 root 权限，请使用 sudo mrbland-update" >&2
+  exit 1
+fi
+
+HWID="$(crossystem hwid 2>/dev/null || true)"
+case "${HWID}" in
+  MRBLAND*|mrbland*) ;;
+  *)
+    echo "错误: 检测到 HWID (${HWID}) 不是 MRBLAND，为防止刷错设备已中止！" >&2
+    exit 1
+    ;;
+esac
+
+CUR_ROOT="$(rootdev -s 2>/dev/null || true)"
+case "${CUR_ROOT}" in
+  /dev/mmcblk*p3)
+    EMMC_DEV="${CUR_ROOT%p3}"
+    CUR_SLOT="A"
+    CUR_KERN_IDX=2
+    TGT_SLOT="B"
+    TGT_KERN_IDX=4
+    TGT_ROOT_IDX=5
+    ;;
+  /dev/mmcblk*p5)
+    EMMC_DEV="${CUR_ROOT%p5}"
+    CUR_SLOT="B"
+    CUR_KERN_IDX=4
+    TGT_SLOT="A"
+    TGT_KERN_IDX=2
+    TGT_ROOT_IDX=3
+    ;;
+  *)
+    echo "错误: 当前运行在 ${CUR_ROOT}（非内部 eMMC A/B 槽位）。" >&2
+    echo "若正从外接 U 盘运行，请执行: sudo sh /usr/share/mrbland/install_from_running_usb.sh" >&2
+    exit 1
+    ;;
+esac
+
+TGT_KERN_DEV="${EMMC_DEV}p${TGT_KERN_IDX}"
+TGT_ROOT_DEV="${EMMC_DEV}p${TGT_ROOT_IDX}"
+
+# 检查目标分区容量是否足够
+TGT_KERN_BYTES=$(( $(blockdev --getsize64 "${TGT_KERN_DEV}") ))
+TGT_ROOT_BYTES=$(( $(blockdev --getsize64 "${TGT_ROOT_DEV}") ))
+if [ "${KERN_SIZE}" -gt "${TGT_KERN_BYTES}" ]; then
+  echo "错误: 目标内核分区 ${TGT_KERN_DEV} (${TGT_KERN_BYTES} B) 小于新内核 (${KERN_SIZE} B)" >&2
+  exit 1
+fi
+if [ "${ROOT_RAW_SIZE}" -gt "${TGT_ROOT_BYTES}" ]; then
+  echo "错误: 目标系统分区 ${TGT_ROOT_DEV} (${TGT_ROOT_BYTES} B) 小于新 RootFS (${ROOT_RAW_SIZE} B)" >&2
+  exit 1
+fi
+
+# 探测目标备用槽位目前存放的系统版本，提醒用户
+TGT_OLD_DESC="未知或空分区"
+PROBE_MNT="/tmp/mrbland_ota_probe"
+mkdir -p "${PROBE_MNT}"
+if mount -o ro "${TGT_ROOT_DEV}" "${PROBE_MNT}" 2>/dev/null; then
+  OLD_MS="$(grep -E '^CHROMEOS_RELEASE_CHROME_MILESTONE=' "${PROBE_MNT}/etc/lsb-release" 2>/dev/null | cut -d= -f2 || true)"
+  OLD_VER="$(grep -E '^CHROMEOS_RELEASE_VERSION=' "${PROBE_MNT}/etc/lsb-release" 2>/dev/null | cut -d= -f2 || true)"
+  if [ -n "${OLD_VER}" ]; then
+    TGT_OLD_DESC="ChromeOS R${OLD_MS:-?} (${OLD_VER})"
+  fi
+  umount "${PROBE_MNT}" 2>/dev/null || true
+fi
+rmdir "${PROBE_MNT}" 2>/dev/null || true
+
+# 检查 /mnt/stateful_partition 剩余空间（至少需要约 2.2 GB 存放下载缓存）
+AVAIL_KB="$(df -k /mnt/stateful_partition | awk 'NR==2 {print $4}')"
+NEED_KB=$(( (KERN_SIZE + ROOT_ZST_SIZE) / 1024 + 524288 ))
+if [ "${AVAIL_KB}" -lt "${NEED_KB}" ]; then
+  echo "错误: /mnt/stateful_partition 剩余空间不足 ($((AVAIL_KB / 1024)) MB < 需要 $((NEED_KB / 1024)) MB)" >&2
+  exit 1
+fi
+
+echo ""
+echo "================ A/B 热更新确认 ================"
+echo "  当前运行槽位: 槽位 ${CUR_SLOT} (${CUR_ROOT}) — ${LOCAL_TAG}（保持原样作为自动回退后备）"
+echo "  即将写入槽位: 槽位 ${TGT_SLOT} (${TGT_KERN_DEV} + ${TGT_ROOT_DEV})"
+echo "  槽位 ${TGT_SLOT} 原内容: ${TGT_OLD_DESC}"
+echo "  即将安装版本: ${REMOTE_TAG} (Chrome ${REMOTE_CHROME_VER})"
+echo "  个人数据保护: STATE 分区完全不动；新系统启动异常时重启自动回滚到槽位 ${CUR_SLOT}"
+echo "================================================"
+if [ "${ASSUME_YES}" -eq 0 ]; then
+  printf "确认开始下载并写入槽位 %s 请输入 YES: " "${TGT_SLOT}"
+  read -r CONFIRM
+  if [ "${CONFIRM}" != "YES" ]; then
+    echo "已取消更新。"
+    exit 0
+  fi
+fi
+
+# 3. 下载到磁盘缓存（支持断点续传）并严格校验 SHA256
+OTA_DIR="/usr/local/tmp/mrbland-ota/${REMOTE_TAG}"
+mkdir -p "${OTA_DIR}"
+KERN_LOCAL="${OTA_DIR}/${KERN_FILE}"
+ROOT_LOCAL="${OTA_DIR}/${ROOT_FILE}"
+
+echo ""
+echo "[1/5] 正在下载内核 (${KERN_FILE})..."
+curl -fL --retry 5 --retry-delay 3 -C - -o "${KERN_LOCAL}" "$(apply_mirror "${KERN_URL}")"
+
+echo "[2/5] 正在下载 RootFS (${ROOT_FILE})（支持断点续传）..."
+curl -fL --retry 5 --retry-delay 3 -C - -o "${ROOT_LOCAL}" "$(apply_mirror "${ROOT_URL}")"
+
+echo "[3/5] 正在校验 SHA256 完整性..."
+ACT_KERN_SHA="$(sha256sum "${KERN_LOCAL}" | awk '{print $1}')"
+if [ "${ACT_KERN_SHA}" != "${KERN_SHA256}" ]; then
+  echo "错误: 内核 SHA256 校验失败！预期 ${KERN_SHA256}，实际 ${ACT_KERN_SHA}" >&2
+  rm -f "${KERN_LOCAL}"
+  exit 1
+fi
+echo "      内核 SHA256 校验通过: ${ACT_KERN_SHA}"
+
+ACT_ROOT_SHA="$(sha256sum "${ROOT_LOCAL}" | awk '{print $1}')"
+if [ "${ACT_ROOT_SHA}" != "${ROOT_ZST_SHA256}" ]; then
+  echo "错误: RootFS SHA256 校验失败！预期 ${ROOT_ZST_SHA256}，实际 ${ACT_ROOT_SHA}" >&2
+  rm -f "${ROOT_LOCAL}"
+  exit 1
+fi
+echo "      RootFS SHA256 校验通过: ${ACT_ROOT_SHA}"
+
+# 4. 写入备用槽位 KERN + ROOT
+echo "[4/5] 正在写入槽位 ${TGT_SLOT}..."
+echo "      写入内核 -> ${TGT_KERN_DEV}"
+dd if="${KERN_LOCAL}" of="${TGT_KERN_DEV}" bs=4M conv=fsync status=progress
+
+echo "      流式解压并写入系统分区 -> ${TGT_ROOT_DEV}"
+zstd -dc "${ROOT_LOCAL}" | dd of="${TGT_ROOT_DEV}" bs=4M conv=fsync status=progress
+
+# 如存在用户自定义更新后钩子脚本 (/mnt/stateful_partition/etc/mrbland-ota-hooks.d/*.sh)，挂载新 RootFS 执行
+HOOK_DIR="/mnt/stateful_partition/etc/mrbland-ota-hooks.d"
+if [ -d "${HOOK_DIR}" ] && [ -n "$(ls -A "${HOOK_DIR}"/*.sh 2>/dev/null || true)" ]; then
+  echo "      检测到用户自定义 OTA 钩子目录，正在应用..."
+  HOOK_MNT="/tmp/mrbland_ota_hook_mnt"
+  mkdir -p "${HOOK_MNT}"
+  mount -o rw "${TGT_ROOT_DEV}" "${HOOK_MNT}"
+  for hook in "${HOOK_DIR}"/*.sh; do
+    [ -f "${hook}" ] || continue
+    echo "        执行钩子: $(basename "${hook}")"
+    sh "${hook}" "${HOOK_MNT}"
+  done
+  sync
+  umount "${HOOK_MNT}"
+  rmdir "${HOOK_MNT}" 2>/dev/null || true
+fi
+
+# 5. 确保防 OTA 锁与启动开关完好，并设置 A/B 试启动优先级
+echo "[5/5] 正在配置安全试启动与防官方 OTA 锁..."
+mkdir -p /mnt/stateful_partition/etc
+printf 'CHROMEOS_RELEASE_VERSION=99999.9.9\n' > /mnt/stateful_partition/etc/lsb-release
+crossystem dev_boot_signed_only=0
+
+# 当前运行槽位保持 priority=2 successful=1；新槽位设为 priority=3 tries=1 successful=0
+# 重启正常进入桌面后 mrbland-mark-good 会自动将新槽位固化为 successful=1；
+# 若新系统启动异常，再次重启会自动回滚回当前槽位！
+cgpt add -i "${CUR_KERN_IDX}" -P 2 -T 0 -S 1 "${EMMC_DEV}"
+cgpt add -i "${TGT_KERN_IDX}" -P 3 -T 1 -S 0 "${EMMC_DEV}"
+sync
+
+# 清理本次下载缓存
+rm -rf "${OTA_DIR}"
+
+echo ""
+echo "============================================================"
+echo "更新已写入槽位 ${TGT_SLOT} (${REMOTE_TAG})！"
+echo "当前分区启动状态："
+cgpt show "${EMMC_DEV}" -i "${CUR_KERN_IDX}"
+cgpt show "${EMMC_DEV}" -i "${TGT_KERN_IDX}"
+echo ""
+echo "请执行 sudo reboot 重启进入新系统："
+echo "  - 顺利进入登录界面后，系统会自动将槽位 ${TGT_SLOT} 标记为永久有效；"
+echo "  - 万一启动异常，长按电源重启会自动回滚回原来的槽位 ${CUR_SLOT} (${LOCAL_TAG})！"
+echo "============================================================"

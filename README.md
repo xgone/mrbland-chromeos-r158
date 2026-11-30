@@ -4,7 +4,8 @@
 [![Build Status](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml/badge.svg)](https://github.com/xgone/mrbland-chromeos-r158/actions/workflows/build-release.yml)
 
 本项目为 **Lenovo 10e Chromebook Gen 2 工程机（板级代号 `mrbland`）** 提供**持续跟进 Google 官方最新 ChromeOS（R158 及后续 R159、R160+ 等新版本）** 的全自动适配方案，包含：
-- **GitHub Actions 自动追踪与发布**：每周自动检测 Google 官方 `strongbad` 最新 Stable 恢复镜像，自动完成 DTB 动态修补、vboot2 签名、RootFS 补丁、防 OTA 锁预置并发布开箱即用的完整镜像；
+- **GitHub Actions 自动追踪与发布**：每周自动检测 Google 官方 `strongbad` 最新 Stable 恢复镜像，自动完成 DTB 动态修补、vboot2 签名、RootFS 补丁、防 OTA 锁预置，并同步发布**首次刷机完整镜像**与**免 U 盘在线 OTA 更新包**；
+- **内置免 U 盘 A/B 热更新（`mrbland-update`）**：首次安装到内部 eMMC 后，以后升级只需在平板终端执行一行 `sudo mrbland-update` 即可自动对接本仓库 Releases 完成 A/B 双槽位无缝更新（不清空个人数据、启动异常自动回滚、不破坏 Linux DLC）；
 - **零隐私、全补丁、免折腾**：直接下载 Release 镜像写盘即可 `Ctrl + U` 启动，并内置一键无损刷入内部 eMMC A 槽位、一键装 Linux 虚拟机 DLC、一键修 PIN 码同步工具；
 - **完整可复现源码**：提供纯 Python 构建脚本与明文补丁，方便自行构建或二次定制。
 
@@ -22,8 +23,9 @@
 
 | Release 附件 | 说明 | 适用人群 |
 | :--- | :--- | :--- |
-| `mrbland_chromeos_Rxxx_usb.img.xz` | **开箱即用完整镜像**（已集成自定义内核、RootFS 全补丁、2 GB `STATE` 防 OTA 锁及 `/usr/share/mrbland/` 工具集） | **绝大多数用户（推荐）**：解压后直接写 U 盘启动或一键刷入 eMMC |
-| `mrbland_chromeos_Rxxx_kern_noverity.img` | 独立签名内核（已注入 `mrbland` DTB 并关闭 `dm-verity`） | 仅需单独替换内核分区的进阶用户 |
+| `mrbland_chromeos_Rxxx_usb.img.xz` | **首次刷机完整镜像**（已集成自定义内核、RootFS 全补丁、2 GB `STATE` 防 OTA 锁、`mrbland-update` 及 `/usr/share/mrbland/` 工具集） | **首次安装用户（推荐）**：解压后写 U 盘启动或一键刷入 eMMC |
+| `mrbland_chromeos_Rxxx_ota_rootfs.img.zst` + `ota-manifest.json` | **免 U 盘在线 OTA 更新包**（`zstd` 高速解压格式 + SHA256 清单） | **已安装本仓库系统的老用户**：由平板内 `sudo mrbland-update` 自动拉取并校验，无需手动下载 |
+| `mrbland_chromeos_Rxxx_kern_noverity.img` | 独立签名内核（已注入 `mrbland` DTB 并关闭 `dm-verity`） | `mrbland-update` 自动拉取，或供仅需替换内核分区的进阶用户 |
 | `mrbland_chromeos_Rxxx.dtb` / `.dts` | 编译好的设备树二进制与可读源码 | 开发者参考与移植 |
 | `SHA256SUMS.txt` | 所有发布产物的 SHA256 校验值 | 下载完整性核验 |
 
@@ -91,11 +93,13 @@ mrbland-chromeos-r158/
 ├── patches/                               # RootFS 与系统安全补丁文件
 │   ├── cros_config_setup                  # 设备配置安全回退脚本
 │   ├── chromeos-firmwareupdate            # 固件更新禁用保护脚本
-│   └── lsb-release-ota-lock               # 防 OTA 锁配置模板
-└── scripts/                               # 构建、打包与平板内置一键修复脚本
+│   ├── lsb-release-ota-lock               # 防 OTA 锁配置模板
+│   └── mrbland-mark-good.conf             # A/B 热更新开机自检自动确认 Upstart 服务
+└── scripts/                               # 构建、打包与平板内置一键修复/热更新脚本
     ├── build_mrbland_kernel.py            # 从官方 strongbad 恢复包一键构建内核与 DTB
-    ├── build_release_image.sh             # Linux 全自动打包开箱即用 USB 完整镜像（CI 使用）
-    ├── patch_rootfs.sh                    # 对目标 ROOT 分区应用安全补丁（保留 SELinux 属性）
+    ├── build_release_image.sh             # Linux 全自动打包 USB 完整镜像与 zstd OTA 包（CI 使用）
+    ├── patch_rootfs.sh                    # 对目标 ROOT 分区应用安全补丁并内置 mrbland-update
+    ├── mrbland-update                     # 免 U 盘 A/B 在线热更新工具（内置到 /usr/sbin/mrbland-update）
     ├── install_from_running_usb.sh        # 从运行中的发布版 U 盘一键无损安装到内部 eMMC A 槽位
     ├── install_to_emmc_slot_a.sh          # 将内核 + ROOT-A 安全刷入内部 eMMC A 槽位（保留 B 槽位）
     ├── install_linux_dlc.sh               # 一键临时解锁安装 Linux 虚拟机 DLC 并自动恢复防 OTA 锁
@@ -219,7 +223,36 @@ reboot
 
 ---
 
-## 7. 常见问题与进阶配置（FAQ）
+## 7. 免 U 盘一键在线热更新（`mrbland-update`）
+
+首次安装本仓库系统到内部 eMMC 后，以后 Google 发布新版 ChromeOS（R159、R160+），**不再需要重新制作 U 盘**。本镜像已在 `/usr/sbin/mrbland-update` 内置完整的免 U 盘 A/B 在线更新器，直接对接本仓库的 GitHub Releases：
+
+### 常用命令（在平板 VT2 终端或 SSH 中运行）
+```sh
+# 1. 仅检查 GitHub Releases 是否有新版本（只读，不修改磁盘）
+sudo mrbland-update --check
+
+# 2. 一键下载、校验 SHA256 并写入备用槽位（A/B 交替无缝更新，个人数据不动）
+sudo mrbland-update
+
+# 3. 国内网络可选添加 GitHub 加速前缀（支持断点续传）
+sudo mrbland-update --mirror https://gh-proxy.com/
+
+# 4. 安装 Beta 通道或指定/回退到某个历史版本
+sudo mrbland-update --beta
+sudo mrbland-update --tag R158-16868.24.0
+```
+
+### 安全机制说明
+- **零服务器依赖 & 不破坏官方 DLC**：完全保留 ChromeOS 原生 `update_engine` 密钥，不干扰 Linux `termina-dlc` 等官方组件下载。
+- **A/B 自动回滚防变砖**：每次更新只写入**当前未运行的备用槽位**，写入前强制核对内核与 RootFS 的 SHA256；写完后将新槽位设为单次试启动（`priority=3 tries=1 successful=0`）。重启顺利到达登录界面后，内置的 `mrbland-mark-good` 服务会自动将其固化为永久成功；若新版本启动异常，长按电源重启会自动回滚回原槽位。
+- **支持个人定制自动保留（钩子）**：如果你在 RootFS 中放了自定义服务（如自建 SSH / 守护进程），可在 `/mnt/stateful_partition/etc/mrbland-ota-hooks.d/` 下放置 `.sh` 脚本；`mrbland-update` 写入新 RootFS 后会自动挂载新槽位并执行这些脚本（参数 `$1` 为新槽位挂载路径）。
+
+> **说明**：首次在内部 eMMC 上执行 A/B 热更新时，新版本会写入当前空闲的 **B 槽位**（覆盖早期的出厂 R105），同时当前稳定运行的 A 槽位（R158）将成为新的安全回退后备。执行前脚本会展示目标槽位原版本并要求输入 `YES` 确认。
+
+---
+
+## 8. 常见问题与进阶配置（FAQ）
 
 ### Q1. 开启「Linux 开发环境」一直提示下载失败？
 有两个常见原因，按顺序处理即可解决：
@@ -251,13 +284,17 @@ vmc create --vm-type BAGUETTE --source baguette_rootfs_arm64.img.zstd --size 10G
 sh /usr/share/mrbland/fix_pin_sync.sh
 ```
 
-### Q3. 为什么不能直接在线系统更新（OTA）？以后怎么升级到新版 ChromeOS？
-Google 官方 OTA 下发的是未包含 `mrbland` 设备树的标准 `strongbad` 内核，并会恢复 `dm-verity` 与 `chromeos-firmwareupdate`，直接升级会导致黑屏甚至固件风险。
+### Q3. 为什么不能直接用「设置 → 关于 ChromeOS」在线更新？以后怎么升级？
+Google 官方 OTA 下发的是未包含 `mrbland` 设备树的标准 `strongbad` 内核，并会恢复 `dm-verity` 与 `chromeos-firmwareupdate`；同时原生 `update_engine` 使用与官方 DLC（如 Linux `termina-dlc`）共用的 Google 签名公钥，强行替换公钥会导致所有官方 DLC 无法安装。
 
-**后续升级非常方便**：本项目已通过 GitHub Actions 持续跟踪 Google 官方 `strongbad` 最新版本，每次 Google 发布新版后都会自动在 **[Releases](https://github.com/xgone/mrbland-chromeos-r158/releases/latest)** 生成对应版本的开箱即用镜像（`mrbland_chromeos_Rxxx_usb.img.xz`）。只需下载新版镜像写入 U 盘试跑确认正常，再执行 `sh /usr/share/mrbland/install_from_running_usb.sh` 即可安全升级到最新 ChromeOS（个人数据与已安装的软件均保存在 `STATE` 分区中，升级内核与 `ROOT-A` 不会清空数据）。
+**正确升级方式**：本项目已通过 GitHub Actions 持续跟踪 Google 官方 `strongbad` 最新版本并自动发布 OTA 包。你只需在平板 VT2 / SSH 中执行一行：
+```sh
+sudo mrbland-update
+```
+即可完成全自动下载、SHA256 校验与 A/B 双槽位热更新，重启后进入新版 ChromeOS（个人数据与已安装的软件、Linux 容器均保存在 `STATE` 分区中，升级不会清空数据）。
 
 ---
 
-## 8. 开源协议
+## 9. 开源协议
 
 本项目自研脚本与文档采用 [MIT License](LICENSE) 开源；ChromiumOS 官方组件与公开 `devkeys` 归原项目作者与 Google LLC 所有。
