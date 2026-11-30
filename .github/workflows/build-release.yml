@@ -189,9 +189,10 @@ jobs:
             - \`sh /usr/share/mrbland/expand_usb_state.sh\` — 如长期从大容量 U 盘运行，一键将 \`STATE\` 扩容至整盘
 
           ### 快速上手
-          - **一键在线 OTA 升级（推荐，原厂 R105 可直升，免电脑免 U 盘）**：开发者模式平板按 \`Ctrl + Alt + → (F2)\` 登录 \`root\` 执行：
-            - 国内高速（腾讯 CNB）：\`curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | bash\`
-            - 海外备用（GitHub）：\`curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | bash\`
+          - **一键在线 OTA 升级（推荐，原厂 R105 可直升，免电脑免 U 盘）**：开发者模式平板桌面按 \`Ctrl + Alt + T\` 打开 Crosh → 输入 \`shell\` 回车执行：
+            - 国内高速（腾讯 CNB）：\`curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | sudo bash\`
+            - 海外备用（GitHub）：\`curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | sudo bash\`
+            - （若为 R117+ 请按 \`Ctrl + Alt + 刷新键 / F2\` 进 VT2 登录 \`root\` 去掉 \`sudo\` 执行）
           - **已安装本仓库系统**：直接在桌面启动器打开 **「平行更新」** 点击升级，或终端执行 \`sudo mrbland-update\`。
           - **U 盘完整刷机（备用 / 救砖）**：下载 \`mrbland_chromeos_${TAG}_usb.img.xz\` 写入 U 盘（>= 8 GB），开机按 \`Ctrl + U\` 启动后执行 \`sh /usr/share/mrbland/install_from_running_usb.sh\`。
 

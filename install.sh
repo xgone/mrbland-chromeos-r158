@@ -2,9 +2,11 @@
 # Lenovo 10e Chromebook Gen 2 (mrbland) — 独立一键安装「平行更新」OTA 工具
 # 适用于原厂 ChromeOS R105 及任意版本（无需关闭 dm-verity、无需电脑、无需 U 盘）
 #
-# 一键执行（在平板 VT2 终端以 root 登录）：
-#   国内高速（腾讯 CNB）：curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | bash
-#   海外备用（GitHub）  ：curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | bash
+# 一键执行：
+#   原厂 R105（桌面 Ctrl + Alt + T 打开 Crosh -> 输入 shell）：
+#     国内高速（腾讯 CNB）：curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | sudo bash
+#     海外备用（GitHub）  ：curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | sudo bash
+#   ChromeOS R117+（按 Ctrl + Alt + 刷新键/F2 进 VT2，登录 root 后去掉 sudo 执行）
 
 set -euo pipefail
 
@@ -15,7 +17,7 @@ GH_REPO="${GH_REPO:-xgone/mrbland-chromeos-r158}"
 INSTALL_DIR="/usr/local/bin"
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "错误: 请使用 root 权限运行本脚本（在 VT2 终端登录 root 后执行）" >&2
+  echo "错误: 请使用 root 权限运行本脚本（R105 在 Crosh shell 中加 sudo bash；R117+ 在 VT2 登录 root 后执行）" >&2
   exit 1
 fi
 
@@ -107,12 +109,12 @@ echo "============================================================"
 echo "安装完成！现在可以选择以下任一方式直接在线升级到最新 ChromeOS："
 echo ""
 echo "  方式 A（图形界面，推荐）："
-echo "    按 Ctrl + Alt + ← (F1) 回到桌面，用 Chrome 打开:"
-echo "      http://127.0.0.1:13580"
+echo "    用 Chrome 打开: http://127.0.0.1:13580"
+echo "    （若在 VT2 黑屏终端中，按 Ctrl + Alt + ← (返回/F1) 切回桌面）"
 echo "    点击「检查平行更新」→「下载并安装」，完成后点「立即重启」即可。"
 echo ""
 echo "  方式 B（当前终端直接升级）："
-echo "    执行: mrbland-update"
+echo "    执行: sudo mrbland-update"
 echo ""
 echo "  安全保障：升级只写入空闲备用槽位，原厂 R105 与个人数据完全不动；"
 echo "            重启进入新版后，应用启动器会自动永久自带「平行更新」图标！"

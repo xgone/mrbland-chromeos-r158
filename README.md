@@ -14,22 +14,26 @@
 适用于 **原厂 ChromeOS R105** 及任意已开启开发者模式的 `mrbland` 平板（无需关闭 `dm-verity`）。
 
 ### 第一步：安装独立「平行更新」工具
-平板联网后，按 **`Ctrl + Alt + → (F2)`** 进入 VT2 终端，输入 `root` 回车登录，执行以下任一行命令：
+
+平板联网后，在桌面按 **`Ctrl + Alt + T`** 打开浏览器内置终端（Crosh），输入 **`shell`** 回车，然后直接复制粘贴执行以下任一行命令：
 
 ```bash
 # 国内高速（腾讯 CNB，免代理直连推荐）
-curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | bash
+curl -fsSL https://cnb.cool/mrbland-ota/releases/-/git/raw/main/install.sh | sudo bash
 
 # 海外备用（GitHub）
-curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/xgone/mrbland-chromeos-r158/main/install.sh | sudo bash
 ```
 
+> **提示**：原厂 R105 支持在桌面 Crosh 的 `shell` 中直接使用 `sudo`，无需切黑屏且可直接复制粘贴。  
+> 如已在 **ChromeOS R117+**（系统已禁用 Crosh 内 `sudo`）或无法进入桌面，请改按 **`Ctrl + Alt + ↻ (刷新键 / 外接键盘 F2)`** 进入 VT2 终端（切回桌面按 `Ctrl + Alt + ← (返回键 / F1)`），输入 `root` 回车登录后去掉 `sudo` 执行上述命令。
+
 ### 第二步：执行升级（图形 / 命令行任选）
-- **图形界面（推荐）**：按 **`Ctrl + Alt + ← (F1)`** 回到桌面，用 Chrome 打开 **`http://127.0.0.1:13580`** → 点击 **「检查平行更新」** → **「下载并安装」** → 完成后点 **「立即重启」**。
-- **命令行直接升**：在当前 VT2 终端直接执行：
+- **图形界面（推荐）**：直接在 Chrome 新开标签页打开 **`http://127.0.0.1:13580`** → 点击 **「检查平行更新」** → **「下载并安装」** → 完成后点 **「立即重启」**。
+- **命令行直接升**：在当前终端直接执行：
   ```bash
-  mrbland-update
-  # 完成后执行 reboot 重启
+  sudo mrbland-update
+  # 完成后执行 sudo reboot 重启
   ```
 
 > **安全与后续更新**：
@@ -80,12 +84,12 @@ GitHub Actions 每周一、周四自动检测 Google 官方新版本构建发布
 如果平板无法联网、系统已损坏或希望先用 U 盘体验，可使用完整镜像：
 
 1. 从 Release 下载 `mrbland_chromeos_Rxxx_usb.img.xz`，解压后用 Rufus / BalenaEtcher 写入 >= 8 GB U 盘。
-2. 在开发者模式平板的 VT2 终端执行一次开启 U 盘引导：
+2. 在开发者模式平板的终端执行一次开启 U 盘引导（原厂 R105 可在 `Ctrl + Alt + T` → `shell` 执行；R117+ 按 `Ctrl + Alt + ↻ (刷新/F2)` 进 VT2 登录 `root` 执行）：
    ```bash
-   crossystem dev_boot_usb=1 dev_boot_signed_only=0
+   sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0
    ```
 3. 插入 U 盘重启，在开发者警告界面按 **`Ctrl + U`** 即可从 U 盘启动。
-4. 如需将当前 U 盘系统无损安装到内部 eMMC A 槽位（保留 B 槽位原厂系统），在 VT2 `root` 终端执行：
+4. 如需将当前 U 盘系统无损安装到内部 eMMC A 槽位（保留 B 槽位原厂系统），按 **`Ctrl + Alt + ↻ (刷新/F2)`** 进入 VT2 登录 `root` 执行：
    ```bash
    sh /usr/share/mrbland/install_from_running_usb.sh
    ```
