@@ -75,7 +75,7 @@ GitHub Actions 每周一、周四自动检测 Google 官方新版本构建发布
 适配目标：**Lenovo 10e Chromebook Gen 2**（`mrbland` / Qualcomm SC7180 / 8 GB + 64 GB / AUO `B101UAN08.3` / Goodix `GT7375P`）。
 
 - **已实机验证正常**：屏幕显示与背光、触控屏与 USI 1.0 手写笔、扬声器与麦克风、Wi-Fi（`GO_MRBLAND` 校准）与蓝牙、电源/音量实体键、单 USB-C 充电与数据、Android 子系统（ARCVM）、Linux 开发环境（Crostini / Baguette）。
-- **核心内置修复**：动态修补 `wormdingler-sku0` DTB 解决黑屏、`cros_config_setup` 自动回退 `CONFIG_INDEX=6`、安全禁用 `chromeos-firmwareupdate`、预置防官方 OTA 锁（`99999.9.9`）。
+- **核心内置修复**：动态修补 `wormdingler-sku0` DTB 解决黑屏、`cros_config_setup` 自动回退 `CONFIG_INDEX=6`、安全禁用 `chromeos-firmwareupdate`、预置防官方 OTA 锁（`99999.9.9`）、`mrbland-stylus-fix` 自动修正 Goodix GT7375P 工程机固件 USI 1.0 压感笔 HID 描述符偏移与右侧断触问题。
 
 ---
 

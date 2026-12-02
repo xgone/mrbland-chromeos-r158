@@ -144,6 +144,15 @@ if [ -d "${REPO_ROOT}/updater-ui" ] && command -v go >/dev/null 2>&1; then
   chmod 0755 "${OUT_DIR}/mrbland-updater-ui-linux-arm64"
 fi
 
+STYLUS_BIN_PATH="${WORK_DIR}/mrbland-stylus-fix"
+if [ -d "${REPO_ROOT}/stylus-fix" ] && command -v go >/dev/null 2>&1; then
+  (
+    cd "${REPO_ROOT}/stylus-fix"
+    GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "${STYLUS_BIN_PATH}" .
+  )
+  ls -lh "${STYLUS_BIN_PATH}"
+fi
+
 RO_BYTE="$(dd if="${LOOP_DEV}p3" bs=1 skip=$((0x464 + 3)) count=1 status=none | od -An -tx1 | tr -d ' \n')"
 echo "      ROOT-A 原 ro_compat 高字节 (0x467): 0x${RO_BYTE}"
 if [ "${RO_BYTE}" = "ff" ]; then
@@ -154,14 +163,16 @@ e2fsck -f -y "${LOOP_DEV}p3" || true
 mkdir -p "${ROOT_MNT}"
 mount -o rw "${LOOP_DEV}p3" "${ROOT_MNT}"
 
-UPDATER_UI_BIN="${UI_BIN_PATH}" sh "${SCRIPT_DIR}/patch_rootfs.sh" "${ROOT_MNT}"
+UPDATER_UI_BIN="${UI_BIN_PATH}" STYLUS_FIX_BIN="${STYLUS_BIN_PATH}" sh "${SCRIPT_DIR}/patch_rootfs.sh" "${ROOT_MNT}"
 
 # 二次核对关键补丁与内置工具
 grep -q 'CONFIG_INDEX=6' "${ROOT_MNT}/usr/sbin/cros_config_setup"
 grep -q 'MRBLAND SAFETY' "${ROOT_MNT}/usr/sbin/chromeos-firmwareupdate"
 test -x "${ROOT_MNT}/usr/sbin/mrbland-update"
 test -x "${ROOT_MNT}/usr/sbin/mrbland-updater-ui"
+test -x "${ROOT_MNT}/usr/sbin/mrbland-stylus-fix"
 test -f "${ROOT_MNT}/etc/init/mrbland-updater-ui.conf"
+test -f "${ROOT_MNT}/etc/init/mrbland-stylus-fix.conf"
 test -f "${ROOT_MNT}/etc/init/mrbland-mark-good.conf"
 test -f "${ROOT_MNT}/usr/share/google-chrome/extensions/web_apps/mrbland_parallel_updater.json"
 test -f "${ROOT_MNT}/usr/share/google-chrome/extensions/web_apps/mrbland_parallel_updater.png"

@@ -133,10 +133,33 @@ if [ -f "${PATCH_DIR}/mrbland-mark-good.conf" ] && [ -d "${ROOT_MNT}/etc/init" ]
   fi
 fi
 
+STYLUS_BIN="${STYLUS_FIX_BIN:-}"
+if [ -z "${STYLUS_BIN}" ] && [ -f "${SCRIPT_DIR}/../build/mrbland-stylus-fix" ]; then
+  STYLUS_BIN="${SCRIPT_DIR}/../build/mrbland-stylus-fix"
+fi
+if [ -n "${STYLUS_BIN}" ] && [ -f "${STYLUS_BIN}" ]; then
+  cp "${STYLUS_BIN}" "${ROOT_MNT}/usr/sbin/mrbland-stylus-fix"
+  chmod 0755 "${ROOT_MNT}/usr/sbin/mrbland-stylus-fix"
+  set_selinux_ref "${TARGET_CFG}" "${ROOT_MNT}/usr/sbin/mrbland-stylus-fix"
+  if command -v getfattr >/dev/null 2>&1; then
+    echo "      mrbland-stylus-fix selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/usr/sbin/mrbland-stylus-fix" 2>/dev/null || echo '(none)')"
+  fi
+  if [ -f "${PATCH_DIR}/mrbland-stylus-fix.conf" ] && [ -d "${ROOT_MNT}/etc/init" ]; then
+    cp "${PATCH_DIR}/mrbland-stylus-fix.conf" "${ROOT_MNT}/etc/init/mrbland-stylus-fix.conf"
+    chmod 0644 "${ROOT_MNT}/etc/init/mrbland-stylus-fix.conf"
+    if [ -f "${ROOT_MNT}/etc/init/boot-splash.conf" ]; then
+      set_selinux_ref "${ROOT_MNT}/etc/init/boot-splash.conf" "${ROOT_MNT}/etc/init/mrbland-stylus-fix.conf"
+    fi
+    if command -v getfattr >/dev/null 2>&1; then
+      echo "      mrbland-stylus-fix.conf selinux: $(getfattr --only-values -n security.selinux "${ROOT_MNT}/etc/init/mrbland-stylus-fix.conf" 2>/dev/null || echo '(none)')"
+    fi
+  fi
+fi
+
 echo "[4/4] 预装 /usr/share/mrbland 工具集（eMMC 安装 / Linux DLC 安装 / PIN 修复 / U 盘扩容）..."
 MRBLAND_DIR="${ROOT_MNT}/usr/share/mrbland"
 mkdir -p "${MRBLAND_DIR}/patches"
-for pf in cros_config_setup chromeos-firmwareupdate lsb-release-ota-lock mrbland-mark-good.conf mrbland-updater-ui.conf; do
+for pf in cros_config_setup chromeos-firmwareupdate lsb-release-ota-lock mrbland-mark-good.conf mrbland-updater-ui.conf mrbland-stylus-fix.conf; do
   if [ -f "${PATCH_DIR}/${pf}" ]; then
     cp "${PATCH_DIR}/${pf}" "${MRBLAND_DIR}/patches/${pf}"
   fi
