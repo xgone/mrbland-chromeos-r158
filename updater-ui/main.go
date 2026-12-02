@@ -18,11 +18,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -42,11 +44,12 @@ const (
 )
 
 type UserConfig struct {
-	Source  string `json:"source"`   // auto, cnb, github
-	Channel string `json:"channel"`  // STABLE, BETA
-	Mirror  string `json:"mirror"`   // GitHub 加速前缀
-	Repo    string `json:"repo"`     // GitHub 仓库
-	CNBRepo string `json:"cnb_repo"` // 腾讯 CNB 镜像仓库
+	Source      string                `json:"source"`                 // auto, cnb, github
+	Channel     string                `json:"channel"`                // STABLE, BETA
+	Mirror      string                `json:"mirror"`                 // GitHub 加速前缀
+	Repo        string                `json:"repo"`                   // GitHub 仓库
+	CNBRepo     string                `json:"cnb_repo"`               // 腾讯 CNB 镜像仓库
+	ScrollRules map[string]ScrollRule `json:"scroll_rules,omitempty"` // 外接触控板/鼠标滚轮翻转规则
 }
 
 type SlotInfo struct {
@@ -118,9 +121,11 @@ type App struct {
 	csrfToken  string
 
 	mu            sync.Mutex
+	cfgMu         sync.Mutex
 	inactiveCache map[string]string // dev -> version desc
 	task          TaskSnapshot
 	subscribers   map[chan string]struct{}
+	scrollMgr     *ScrollManager
 }
 
 func newApp(listenAddr string) *App {
@@ -142,10 +147,11 @@ func newApp(listenAddr string) *App {
 			Logs:   []string{},
 		},
 		subscribers: make(map[chan string]struct{}),
+		scrollMgr:   newScrollManager(),
 	}
 }
 
-func (a *App) loadConfig() UserConfig {
+func (a *App) loadConfigLocked() UserConfig {
 	cfg := UserConfig{
 		Source:  "auto",
 		Channel: "STABLE",
@@ -173,7 +179,13 @@ func (a *App) loadConfig() UserConfig {
 	return cfg
 }
 
-func (a *App) saveConfig(cfg UserConfig) {
+func (a *App) loadConfig() UserConfig {
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	return a.loadConfigLocked()
+}
+
+func (a *App) saveConfigLocked(cfg UserConfig) {
 	if cfg.Source != "auto" && cfg.Source != "cnb" && cfg.Source != "github" {
 		cfg.Source = "auto"
 	}
@@ -192,6 +204,21 @@ func (a *App) saveConfig(cfg UserConfig) {
 	}
 	_ = os.MkdirAll(filepath.Dir(configFilePath), 0o755)
 	_ = os.WriteFile(configFilePath, data, 0o644)
+}
+
+func (a *App) saveConfig(cfg UserConfig) {
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	a.saveConfigLocked(cfg)
+}
+
+func (a *App) getScrollRules() map[string]ScrollRule {
+	cfg := a.loadConfig()
+	res := make(map[string]ScrollRule, len(cfg.ScrollRules))
+	for k, v := range cfg.ScrollRules {
+		res[k] = v
+	}
+	return res
 }
 
 func runCmdOutput(timeout time.Duration, name string, args ...string) (string, error) {
@@ -1090,6 +1117,60 @@ cgpt show "%s" -i 4
 		writeJSON(w, http.StatusOK, map[string]string{"status": "started"})
 	})
 
+	mux.HandleFunc("/api/tools/scroll-devices", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			rules := a.getScrollRules()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"devices": a.scrollMgr.ListDevices(rules),
+			})
+		case http.MethodPost:
+			var req struct {
+				Key     string `json:"key"`
+				Name    string `json:"name"`
+				InvertV bool   `json:"invert_v"`
+				InvertH bool   `json:"invert_h"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无效的请求体"})
+				return
+			}
+			key := strings.ToLower(strings.TrimSpace(req.Key))
+			if !regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{4}$`).MatchString(key) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无效的设备 VID:PID 标识"})
+				return
+			}
+
+			a.cfgMu.Lock()
+			cfg := a.loadConfigLocked()
+			if cfg.ScrollRules == nil {
+				cfg.ScrollRules = make(map[string]ScrollRule)
+			}
+			if !req.InvertV && !req.InvertH {
+				delete(cfg.ScrollRules, key)
+			} else {
+				cfg.ScrollRules[key] = ScrollRule{
+					Name:    strings.TrimSpace(req.Name),
+					InvertV: req.InvertV,
+					InvertH: req.InvertH,
+				}
+			}
+			a.saveConfigLocked(cfg)
+			rules := make(map[string]ScrollRule, len(cfg.ScrollRules))
+			for k, v := range cfg.ScrollRules {
+				rules[k] = v
+			}
+			a.cfgMu.Unlock()
+
+			a.scrollMgr.Reconcile(rules)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"devices": a.scrollMgr.ListDevices(rules),
+			})
+		default:
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
 	mux.HandleFunc("/api/tools/reboot", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -1115,14 +1196,29 @@ func main() {
 	}
 
 	app := newApp(*listen)
+	app.scrollMgr.Reconcile(app.getScrollRules())
+	app.scrollMgr.StartWatcher(app.getScrollRules)
+
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           app.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		log.Printf("收到退出信号，正在关闭服务并释放外设滚轮代理...")
+		app.scrollMgr.CloseAll()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+
 	log.Printf("mrbland 平行更新服务已启动: http://%s", *listen)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		app.scrollMgr.CloseAll()
 		log.Fatalf("服务启动失败: %v", err)
 	}
 }

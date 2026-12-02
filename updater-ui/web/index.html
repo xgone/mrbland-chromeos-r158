@@ -282,6 +282,47 @@
       gap: 10px;
     }
     .install-banner.show { display: inline-flex; }
+    .scroll-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .scroll-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .scroll-meta {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .scroll-toggles {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .switch-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13.5px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .switch-label input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -397,6 +438,20 @@
           </div>
           <button id="btnFixPin" class="btn btn-danger">重置 PIN 缓存</button>
         </div>
+      </div>
+    </div>
+
+    <!-- 5. 外接触控板 / 鼠标滚轮翻转 -->
+    <div class="card">
+      <div class="card-title">
+        <span>外接触控板 / 鼠标滚轮翻转</span>
+        <button id="btnRefreshScroll" class="btn btn-tonal" style="padding:6px 12px; font-size:12.5px;">刷新设备</button>
+      </div>
+      <div id="scrollDevicesWrap" class="scroll-list">
+        <div class="hint" style="margin-top:0;">正在扫描外接滚轮设备...</div>
+      </div>
+      <div class="hint">
+        用于解决蓝牙键盘触控板（如被系统识别为普通鼠标而隐藏设置）双指滚动反向的问题；开启后立即生效且重启后自动保持。
       </div>
     </div>
   </div>
@@ -628,7 +683,81 @@
       $('btnPwaInstall').classList.remove('show');
     });
 
+    function escHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function renderScrollDevices(devices) {
+      const wrap = $('scrollDevicesWrap');
+      if (!devices || devices.length === 0) {
+        wrap.innerHTML = '<div class="hint" style="margin-top:0;">暂未检测到带滚轮的外接鼠标或蓝牙键盘触控板。连接后点击右上角“刷新设备”。</div>';
+        return;
+      }
+      wrap.innerHTML = devices.map((d) => {
+        let statusBadge = '<span class="badge">原生方向</span>';
+        if (!d.connected) {
+          statusBadge = '<span class="badge warn">已记住 · 当前离线</span>';
+        } else if (d.proxy_active) {
+          statusBadge = '<span class="badge ok">已接管翻转</span>';
+        }
+        return `
+          <div class="scroll-row">
+            <div>
+              <div class="row" style="gap:8px;">
+                <strong>${escHtml(d.name)}</strong>
+                ${statusBadge}
+              </div>
+              <div class="scroll-meta">ID: <code>${escHtml(d.key)}</code> · 连接: ${escHtml(d.bus)}${d.event_path ? ' · ' + escHtml(d.event_path) : ''}</div>
+            </div>
+            <div class="scroll-toggles">
+              <label class="switch-label">
+                <input type="checkbox" data-key="${escHtml(d.key)}" data-name="${escHtml(d.name)}" data-axis="v" ${d.invert_v ? 'checked' : ''}>
+                <span>上下滚轮反转</span>
+              </label>
+              <label class="switch-label">
+                <input type="checkbox" data-key="${escHtml(d.key)}" data-name="${escHtml(d.name)}" data-axis="h" ${d.invert_h ? 'checked' : ''}>
+                <span>左右滚轮反转</span>
+              </label>
+            </div>
+          </div>`;
+      }).join('');
+
+      wrap.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
+        chk.addEventListener('change', async () => {
+          const row = chk.closest('.scroll-row');
+          const vBox = row.querySelector('input[data-axis="v"]');
+          const hBox = row.querySelector('input[data-axis="h"]');
+          vBox.disabled = true;
+          hBox.disabled = true;
+          try {
+            const res = await api('/api/tools/scroll-devices', 'POST', {
+              key: chk.dataset.key,
+              name: chk.dataset.name,
+              invert_v: vBox.checked,
+              invert_h: hBox.checked
+            });
+            renderScrollDevices(res.devices || []);
+          } catch (e) {
+            alert('切换滚轮翻转失败: ' + e.message);
+            await loadScrollDevices();
+          }
+        });
+      });
+    }
+
+    async function loadScrollDevices() {
+      try {
+        const res = await api('/api/tools/scroll-devices');
+        renderScrollDevices(res.devices || []);
+      } catch (e) {
+        $('scrollDevicesWrap').innerHTML = `<div class="hint" style="margin-top:0;color:var(--danger);">加载外设列表失败: ${escHtml(e.message)}</div>`;
+      }
+    }
+
+    $('btnRefreshScroll').addEventListener('click', loadScrollDevices);
+
     loadStatus(false);
+    loadScrollDevices();
     connectSSE();
   </script>
 </body>
